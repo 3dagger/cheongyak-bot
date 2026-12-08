@@ -401,6 +401,14 @@ class FormatTest(unittest.TestCase):
         self.assertEqual(cr.clean_title("왕숙 한신더휴 센텀(남양주 왕숙 A-17BL) 공공분양주택"), "왕숙 한신더휴 센텀 A-17BL")
         self.assertEqual(cr.clean_title("계양신도시 카이브 유보라(AC4BL)"), "계양신도시 카이브 유보라 AC4BL")
         self.assertEqual(cr.clean_title("엘리프 검단 포레듀(AA32블록)(4차)"), "엘리프 검단 포레듀 AA32블록(4차)")
+        # 번호 안에 -가 있어도 앞부분을 잘라내지 않습니다.
+        self.assertEqual(cr.clean_title("용인반도체클러스터 동일하이빌 파크밸리 2단지(D1-2블록)"),
+                         "용인반도체클러스터 동일하이빌 파크밸리 2단지 D1-2블록")
+        self.assertEqual(cr.clean_title("검암역 푸르지오 프라베뉴 (B-1BL) 공공분양주택"), "검암역 푸르지오 프라베뉴 B-1BL")
+        self.assertEqual(cr.clean_title("가나 더샵(가나지구5블록)"), "가나 더샵 5블록")
+        # 번호 없는 괄호나 블록 뒤에 다른 말이 이어지는 괄호는 그대로 둡니다.
+        self.assertEqual(cr.clean_title("캐슬앤파밀리에 디아트(4-1생활권 L2블록 수루배마을2단지)"),
+                         "캐슬앤파밀리에 디아트(4-1생활권 L2블록 수루배마을2단지)")
         self.assertEqual(cr.clean_title("시흥하중지구 A1블록 신혼희망타운(공공분양) 추가입주자모집공고"),
                          "시흥하중지구 A1블록 신혼희망타운(공공분양)")
         self.assertEqual(cr.clean_title("인천 검단신도시 AB13블록 호반써밋Ⅲ"), "인천 검단신도시 AB13블록 호반써밋Ⅲ")
