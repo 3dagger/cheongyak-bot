@@ -1,0 +1,11 @@
+version: 2
+updates:
+  # 워크플로가 쓰는 액션(actions/checkout 등)의 새 버전이 나오면 PR을 엽니다.
+  # 파이썬은 표준 라이브러리만 쓰므로 살필 패키지가 없어, 액션만 둡니다
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    # 이 레포의 커밋 제목 규칙(ci: …)에 맞춥니다
+    commit-message:
+      prefix: ci
