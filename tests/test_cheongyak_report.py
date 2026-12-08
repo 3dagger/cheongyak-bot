@@ -394,6 +394,11 @@ class FormatTest(unittest.TestCase):
                          "수원당수 1, 2단지 행복주택 입주자격완화 동호지정")
         self.assertEqual(cr.clean_title("2026년 마포구 신혼부부,청년(수요자맞춤형)주택 잔여세대 입주자 모집 공고"),
                          "2026년 마포구 신혼부부,청년(수요자맞춤형)주택 잔여세대")
+        # "공고문"·"표준모집공고문"으로 끝나도 "공고"와 똑같이 지웁니다.
+        self.assertEqual(cr.clean_title("[토지임대부 사회주택] 옥류서원 입주자 모집 공고문"), "옥류서원")
+        self.assertEqual(cr.clean_title("마산삼계2공임50년 예비입주자 모집공고문"),
+                         cr.clean_title("마산삼계2공임50년 예비입주자 모집공고"))
+        self.assertEqual(cr.clean_title("의정부송산3단지 공임50년 예비입주자 표준모집공고문"), "의정부송산3단지 공임50년 예비")
         self.assertEqual(cr.clean_title("해링턴 플레이스 문래"), "해링턴 플레이스 문래")
         # 블록 번호 괄호는 번호만 남기고(같은 이름의 다른 블록과 구분), 끝의 "공공분양주택"은 지웁니다.
         self.assertEqual(cr.clean_title("부천대장 하우스토리 디센트(부천대장지구 A2BL) 공공분양주택"),
