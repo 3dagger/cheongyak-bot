@@ -212,6 +212,7 @@ class LhScheduleTest(unittest.TestCase):
     def test_phase_label(self):
         self.assertEqual(cr.lh_phase_label("신혼부부 특별공급"), "특공")
         self.assertEqual(cr.lh_phase_label("기관추천"), "특공")
+        self.assertEqual(cr.lh_phase_label("협의양도인"), "특공")
         self.assertEqual(cr.lh_phase_label("일반공급 1순위"), "일반")
         self.assertEqual(cr.lh_phase_label("우선공급"), "일반")
         self.assertEqual(cr.lh_phase_label(""), "접수")
@@ -231,6 +232,16 @@ class LhScheduleTest(unittest.TestCase):
         self.assertEqual(steps, [("특공", "2026-11-10", "2026-11-12"),
                                  ("일반", "2026-11-13", "2026-11-13")])
         self.assertEqual(family, {"신생아": None, "신혼": None})
+
+    def test_negotiated_transferor_joins_the_special_supply_phase(self):
+        rows = [
+            {"HS_SBSC_ACP_TRG_CD_NM": "신혼부부특별", "ACP_DTTM": "2026.12.15 10:00 ~ 2026.12.16 17:00"},
+            {"HS_SBSC_ACP_TRG_CD_NM": "협의양도인", "ACP_DTTM": "2026.12.15 10:00 ~ 2026.12.16 17:00"},
+            {"HS_SBSC_ACP_TRG_CD_NM": "일반공급(우선)", "ACP_DTTM": "2026.12.17 10:00 ~ 2026.12.18 17:00"},
+        ]
+        steps, _ = cr.lh_schedule(rows)
+        self.assertEqual(steps, [("특공", "2026-12-15", "2026-12-16"),
+                                 ("일반", "2026-12-17", "2026-12-18")])
 
 
 class MergeLhTest(unittest.TestCase):

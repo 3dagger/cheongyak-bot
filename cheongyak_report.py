@@ -76,6 +76,8 @@ LH_EXCLUDE_TYPES = ("가정어린이집",)  # 임대주택 분류에 섞여 오�
 LH_DAYS = 90  # LH 임대는 게시 후 40일 넘게 접수하는 공고가 있어 청약홈보다 길게 잡습니다.
 LH_DETAIL_URL = "https://apis.data.go.kr/B552555/lhLeaseNoticeDtlInfo1/getLeaseNoticeDtlInfo1"
 LH_DETAIL_KEYS = ("PAN_ID", "SPL_INF_TP_CD", "CCR_CNNT_SYS_DS_CD", "UPP_AIS_TP_CD", "AIS_TP_CD")
+# 이름에 "특별"이 없지만 특별공급과 같은 날 접수하는 특별공급 대상입니다.
+LH_SPECIAL_TARGETS = ("기관추천", "협의양도인")
 LH_DATE_RE = re.compile(r"(\d{4})\.(\d{2})\.(\d{2})")
 # LH 공공분양은 청약홈에도 올라오며, 공고 본문의 주택관리번호로 같은 공고인지 알 수 있습니다.
 LH_HOUSE_NO_RE = re.compile(r"주택관리번호[^0-9]{0,10}(\d{10})")
@@ -394,7 +396,7 @@ def lh_to_row(raw):
 
 def lh_phase_label(target):
     """LH 공급일정의 공급 대상명을 청약홈과 같은 단계 라벨로 묶습니다."""
-    if "특별" in target or target == "기관추천":
+    if "특별" in target or target in LH_SPECIAL_TARGETS:
         return "특공"
     if target.startswith("일반공급") or "우선공급" in target:
         return "일반"
