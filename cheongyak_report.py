@@ -81,6 +81,8 @@ LH_SPECIAL_TARGETS = ("기관추천", "협의양도인")
 LH_DATE_RE = re.compile(r"(\d{4})\.(\d{2})\.(\d{2})")
 # LH 공공분양은 청약홈에도 올라오며, 공고 본문의 주택관리번호로 같은 공고인지 알 수 있습니다.
 LH_HOUSE_NO_RE = re.compile(r"주택관리번호[^0-9]{0,10}(\d{10})")
+# 본문에 주택관리번호가 없는 LH 공고는 청약홈 공고 중 사업주체에 이 말이 들어간 것과 대조합니다.
+LH_OWNER = "토지주택공사"
 SH_BOARD_URL = "https://www.i-sh.co.kr/app/lay2/program/S1T294C297/www/brd/m_247/{}.do"
 SH_BOARDS = (("1", "SH 분양"), ("2", "SH 임대"))
 SH_EXCLUDE = ("당첨", "결과", "명단", "발표", "동호", "서류")
@@ -435,19 +437,48 @@ def attach_lh_schedules(service_key, rows):
         match = LH_HOUSE_NO_RE.search(notice)
         if match:
             row["HOUSE_MANAGE_NO"] = match.group(1)
-        steps, family = lh_schedule(lh_dataset(body, "dsSplScdl"))
+        schedule = lh_dataset(body, "dsSplScdl")
+        steps, family = lh_schedule(schedule)
         if steps:
             row["_phases"] = row["_lh_steps"] = steps
         if family:
             row["_special"] = family
+        # 주택관리번호가 없을 때 청약홈 공고와 대조할 값입니다. 발표일이나 단지가 여럿이면 대조하지 않습니다.
+        announced = {norm_date(field(s, "PZWR_ANC_DT")) for s in schedule} - {""}
+        households = {to_int(s.get("SUM_TOT_HSH_CNT")) for s in lh_dataset(body, "dsSbd")} - {0}
+        if len(announced) == 1 and len(households) == 1:
+            row["_lh_match"] = (announced.pop(), households.pop())
     return lookup_each(rows, lookup)
+
+
+def link_lh_to_applyhome(items):
+    """본문에 주택관리번호가 없는 LH 공고에, 같은 공고인 청약홈 공고의 주택관리번호를 붙입니다.
+
+    LH가 청약홈에도 올린 공고는 지역·당첨자 발표일·총 세대수가 같습니다. 사업주체가 LH인 청약홈 공고 중
+    셋이 모두 같은 것이 하나뿐일 때만 같은 공고로 봅니다. 하나라도 다르거나 후보가 여럿이면 붙이지 않아,
+    두 공고가 따로 나옵니다.
+    """
+    candidates = {}
+    for row in items:
+        if row["_type"] not in ("LH", "SH") and LH_OWNER in field(row, "BSNS_MBY_NM"):
+            key = (field(row, "SUBSCRPT_AREA_CODE_NM"), field(row, "PRZWNER_PRESNATN_DE"),
+                   to_int(row.get("TOT_SUPLY_HSHLDCO")))
+            candidates.setdefault(key, []).append(row)
+    for row in items:
+        if row["_type"] != "LH" or field(row, "HOUSE_MANAGE_NO") or "_lh_match" not in row:
+            continue
+        found = candidates.get((field(row, "SUBSCRPT_AREA_CODE_NM"),) + row["_lh_match"], [])
+        if len(found) == 1 and field(found[0], "HOUSE_MANAGE_NO"):
+            row["HOUSE_MANAGE_NO"] = field(found[0], "HOUSE_MANAGE_NO")
 
 
 def merge_lh_into_applyhome(items):
     """청약홈에도 올라온 LH 공고는 청약홈 쪽 하나만 남깁니다.
 
     세대수는 청약홈 값을 쓰고, 접수 일정은 공급 대상별로 나뉜 LH 상세 일정으로 바꿉니다.
+    같은 공고인지는 주택관리번호로 알고, LH 본문에 번호가 없으면 link_lh_to_applyhome이 붙여 줍니다.
     """
+    link_lh_to_applyhome(items)
     latest_lh = {}  # 정정공고가 있으면 공고일이 가장 늦은 LH 공고의 일정을 씁니다.
     for row in sorted((r for r in items if r["_type"] == "LH"), key=lambda r: field(r, "RCRIT_PBLANC_DE")):
         if field(row, "HOUSE_MANAGE_NO") and row.get("_lh_steps"):
