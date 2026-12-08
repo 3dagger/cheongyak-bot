@@ -263,6 +263,86 @@ class MergeLhTest(unittest.TestCase):
         self.assertEqual([r["_id"] for r in result], ["APT:2026000001:1", "LH:3", "LH:4"])
         self.assertEqual(apt["_phases"], [("특공", "2026-11-12", "2026-11-12")])
 
+    STEPS = [("특공", "2026-12-15", "2026-12-16"), ("일반", "2026-12-17", "2026-12-18")]
+
+    def applyhome(self, no="2026000621", **changes):
+        row = {"_type": "APT", "_id": "APT:{}:1".format(no), "HOUSE_MANAGE_NO": no,
+               "SUBSCRPT_AREA_CODE_NM": "경기", "BSNS_MBY_NM": "한국토지주택공사 경기북부지역본부",
+               "PRZWNER_PRESNATN_DE": "2027-01-06", "TOT_SUPLY_HSHLDCO": 354}
+        row.update(changes)
+        return row
+
+    def lh_without_house_no(self, **changes):
+        row = {"_type": "LH", "_id": "LH:9", "SUBSCRPT_AREA_CODE_NM": "경기", "RCRIT_PBLANC_DE": "2026-12-04",
+               "_lh_steps": self.STEPS, "_lh_match": ("2027-01-06", 354)}
+        row.update(changes)
+        return row
+
+    def test_lh_without_house_no_is_matched_by_region_announcement_day_and_households(self):
+        apt, lh = self.applyhome(), self.lh_without_house_no()
+
+        result = cr.merge_lh_into_applyhome([apt, lh])
+
+        self.assertEqual([r["_id"] for r in result], ["APT:2026000621:1"])
+        self.assertEqual(apt["_phases"], self.STEPS)
+
+    def test_lh_without_house_no_stays_separate_unless_everything_matches(self):
+        for label, apt in (
+                ("세대수가 다름", self.applyhome(TOT_SUPLY_HSHLDCO=544)),
+                ("발표일이 다름", self.applyhome(PRZWNER_PRESNATN_DE="2027-01-05")),
+                ("지역이 다름", self.applyhome(SUBSCRPT_AREA_CODE_NM="인천")),
+                ("사업주체가 LH가 아님", self.applyhome(BSNS_MBY_NM="한신공영(주)")),
+        ):
+            with self.subTest(label):
+                result = cr.merge_lh_into_applyhome([apt, self.lh_without_house_no()])
+                self.assertEqual([r["_id"] for r in result], ["APT:2026000621:1", "LH:9"])
+                self.assertNotIn("_phases", apt)
+
+    def test_lh_without_house_no_stays_separate_when_two_applyhome_notices_match(self):
+        first, second = self.applyhome(), self.applyhome(no="2026000622")
+
+        result = cr.merge_lh_into_applyhome([first, second, self.lh_without_house_no()])
+
+        self.assertEqual(len(result), 3)
+        self.assertNotIn("_phases", first)
+        self.assertNotIn("_phases", second)
+
+    def test_lh_without_match_values_is_left_alone(self):
+        lh = self.lh_without_house_no()
+        del lh["_lh_match"]
+
+        result = cr.merge_lh_into_applyhome([self.applyhome(), lh])
+
+        self.assertEqual(len(result), 2)
+
+
+class AttachLhSchedulesTest(unittest.TestCase):
+    SCHEDULE = [{"HS_SBSC_ACP_TRG_CD_NM": "신혼부부특별", "ACP_DTTM": "2026.12.15 10:00 ~ 2026.12.16 17:00",
+                 "PZWR_ANC_DT": "20270106"}]
+
+    def attach(self, schedule, complexes, notice=""):
+        row = {"_type": "LH", "_lh_keys": {}}
+        body = [{"dsSplScdl": schedule}, {"dsSbd": complexes}, {"dsEtcInfo": [{"PAN_DTL_CTS": notice}]}]
+        with mock.patch.object(cr, "http_get_json", return_value=body):
+            self.assertEqual(cr.attach_lh_schedules("KEY", [row]), 0)
+        return row
+
+    def test_keeps_announcement_day_and_households_to_match_applyhome(self):
+        row = self.attach(self.SCHEDULE, [{"SUM_TOT_HSH_CNT": "354"}])
+        self.assertEqual(row["_lh_match"], ("2027-01-06", 354))
+        self.assertNotIn("HOUSE_MANAGE_NO", row)
+
+    def test_house_no_in_the_notice_is_still_read(self):
+        row = self.attach(self.SCHEDULE, [{"SUM_TOT_HSH_CNT": "354"}], "주택관리번호 : 2026000611")
+        self.assertEqual(row["HOUSE_MANAGE_NO"], "2026000611")
+
+    def test_no_match_values_when_complexes_or_announcement_days_differ(self):
+        two_complexes = [{"SUM_TOT_HSH_CNT": "354"}, {"SUM_TOT_HSH_CNT": "544"}]
+        two_days = self.SCHEDULE + [dict(self.SCHEDULE[0], PZWR_ANC_DT="20270105")]
+        self.assertNotIn("_lh_match", self.attach(self.SCHEDULE, two_complexes))
+        self.assertNotIn("_lh_match", self.attach(two_days, [{"SUM_TOT_HSH_CNT": "354"}]))
+        self.assertNotIn("_lh_match", self.attach(self.SCHEDULE, [{}]))
+
 
 class ParseShBoardTest(unittest.TestCase):
     @staticmethod
