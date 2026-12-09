@@ -829,11 +829,41 @@ class HttpGetRetryTest(unittest.TestCase):
         self.assertEqual([body.closed for body in bodies], [True, True, True])
 
 
+    def test_params_go_into_the_query_string_and_the_body_is_decoded(self):
+        resp = mock.MagicMock()
+        resp.__enter__.return_value.read.return_value = "응답".encode("utf-8")
+        with mock.patch("urllib.request.urlopen", return_value=resp) as urlopen, mock.patch("time.sleep") as sleep:
+            body = cr.http_get("https://example.invalid/api", {"page": 1, "cond[RCRIT_PBLANC_DE::GTE]": "2026-11-01"})
+        self.assertEqual(body, "응답")
+        self.assertEqual(urlopen.call_args.args[0].full_url,
+                         "https://example.invalid/api?page=1&cond%5BRCRIT_PBLANC_DE%3A%3AGTE%5D=2026-11-01")
+        self.assertEqual(urlopen.call_count, 1)
+        sleep.assert_not_called()
+
+
 class FetchNoticesTest(unittest.TestCase):
     @staticmethod
     def notice(number, name, kind, posted):
         return {"HOUSE_MANAGE_NO": number, "PBLANC_NO": number, "HOUSE_NM": name,
                 "HOUSE_DTL_SECD_NM": kind, "RCRIT_PBLANC_DE": posted}
+
+    def test_full_page_means_there_is_another_page_to_read(self):
+        pages = []
+
+        def fake(url, params):
+            if not url.endswith("/getAPTLttotPblancDetail"):
+                return {"data": []}
+            pages.append(params["page"])
+            count = params["perPage"] if params["page"] == 1 else 1
+            return {"data": [self.notice("{}-{}".format(params["page"], n), "단지", "민영", "2026-11-10")
+                             for n in range(count)]}
+
+        with mock.patch.object(cr, "http_get_json", side_effect=fake):
+            rows = cr.fetch_notices("KEY", TODAY - timedelta(days=45))
+
+        self.assertEqual(pages, [1, 2])
+        self.assertEqual(len(rows), 301)
+        self.assertEqual(len({r["_id"] for r in rows}), 301)
 
     def test_officetels_are_dropped_but_other_types_from_the_same_endpoint_stay(self):
         def fake(url, params):
@@ -1025,6 +1055,20 @@ class GetChatIdTest(unittest.TestCase):
             cr.cmd_get_chat_id({"TELEGRAM_BOT_TOKEN": "TOKEN"})
         self.assertEqual(out.getvalue(), "chat_id: 42  (Soo Lee)\nchat_id: -100  (가족방)\n")
 
+    def test_no_messages_yet_tells_the_user_to_message_the_bot_first(self):
+        out = io.StringIO()
+        with mock.patch.object(cr, "http_get_json", return_value={"result": [{"edited_message": {}}]}), \
+                contextlib.redirect_stdout(out):
+            cr.cmd_get_chat_id({"TELEGRAM_BOT_TOKEN": "TOKEN"})
+        self.assertEqual(out.getvalue(), "아직 수신된 메시지가 없습니다. 텔레그램에서 봇에게 아무 메시지나 보낸 뒤 다시 실행하세요.\n")
+
+    def test_missing_token_exits_before_any_request(self):
+        with mock.patch.object(cr, "http_get_json") as get:
+            with self.assertRaises(SystemExit) as ctx:
+                cr.cmd_get_chat_id({})
+        self.assertEqual(str(ctx.exception), ".env에 TELEGRAM_BOT_TOKEN을 먼저 넣어주세요.")
+        get.assert_not_called()
+
 
 class MissingConfigTest(unittest.TestCase):
     MISSING = ["CHEONGYAK_SERVICE_KEY", "TELEGRAM_CHAT_ID"]
@@ -1131,6 +1175,8 @@ class MainTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.seen_path = Path(tmp.name) / ".state" / "seen.json"
         self.down = set()  # 응답하지 않는 것으로 칠 출처입니다: "applyhome", "lh"
+        # 응답은 하지만 비정상인 것으로 칠 조회입니다: "apt-empty", "model", "lh-empty", "lh-detail"
+        self.broken = set()
         self.posts = []
         patchers = [
             mock.patch.object(cr, "ENV_PATH", Path(tmp.name) / ".env"),
@@ -1154,8 +1200,10 @@ class MainTest(unittest.TestCase):
                 raise OSError("청약홈 응답 없음")
             endpoint = url.rsplit("/", 1)[1]
             if endpoint == "getAPTLttotPblancDetail":
-                return json.dumps({"data": [self.APT]})
+                return json.dumps({"data": [] if "apt-empty" in self.broken else [self.APT]})
             if endpoint == "getAPTLttotPblancMdl":
+                if "model" in self.broken:
+                    raise OSError("주택형 응답 없음")
                 return json.dumps({"data": [
                     {"HOUSE_TY": "059.9800A", "LTTOT_TOP_AMOUNT": "98000", "SUPLY_AR": "81.0969", "NWBB_HSHLDCO": 1, "NWWDS_HSHLDCO": 2},
                     {"HOUSE_TY": "084.9409A", "LTTOT_TOP_AMOUNT": "132000", "SUPLY_AR": "111.3570", "NWBB_HSHLDCO": 2, "NWWDS_HSHLDCO": 3},
@@ -1165,9 +1213,11 @@ class MainTest(unittest.TestCase):
         if url == cr.LH_LIST_URL:
             if "lh" in self.down:
                 raise OSError("timed out")
-            rows = [self.LH] if params["UPP_AIS_TP_CD"] == "06" else []
+            rows = [self.LH] if params["UPP_AIS_TP_CD"] == "06" and "lh-empty" not in self.broken else []
             return json.dumps([{"dsSch": [{}]}, {"dsList": rows}])
         if url == cr.LH_DETAIL_URL:
+            if "lh-detail" in self.broken:
+                raise OSError("상세 응답 없음")
             return json.dumps([{"dsSplScdl": self.LH_SCHEDULE}, {"dsEtcInfo": []}])
         if url == cr.SH_BOARD_URL.format("list"):
             title = "고덕강일 입주자 모집 공고" if params["multi_itm_seq"] == "1" else "임대료 납부 안내"
@@ -1277,6 +1327,77 @@ class MainTest(unittest.TestCase):
         self.assertEqual(self.http_get.call_count, 0)
         self.assertEqual(self.posts, [])
 
+    def assert_warned(self, out, warning):
+        """경고가 리포트 맨 아래와 실행 로그에 모두 남았는지 봅니다."""
+        self.assertIn("\n\n⚠️ " + warning, self.posts[-1][1]["text"])
+        self.assertIn("⚠️ " + warning + "\n", out)
+
+    def test_unknown_area_in_the_filter_becomes_a_warning(self):
+        out = self.run_main(AREA_FILTER="서울,경기,화성")
+
+        self.assert_warned(out, "AREA_FILTER에서 알 수 없는 지역: 화성 (예: 서울,경기,인천)")
+        self.assertIn(APT_LINE, self.posts[0][1]["text"])
+
+    def test_no_apt_notices_at_all_becomes_a_warning_after_the_retries(self):
+        self.broken = {"apt-empty"}
+
+        with mock.patch("time.sleep") as sleep:
+            out = self.run_main()
+
+        self.assertEqual([call.args[0] for call in sleep.call_args_list], list(cr.APT_RETRY_WAITS))
+        self.assert_warned(out, "청약홈 APT 공고가 0건입니다. API 응답을 확인해 주세요.")
+        self.assertNotIn("테스트자이", self.posts[0][1]["text"])
+        self.assertEqual(sorted(self.saved_seen()), ["LH:2015122300012345", "SH:1:301"])
+
+    def test_failed_price_lookup_becomes_a_warning_and_the_notice_still_goes_out(self):
+        self.broken = {"model"}
+
+        out = self.run_main()
+
+        self.assert_warned(out, "특공 세대수·분양가 조회 실패 1건")
+        text = self.posts[0][1]["text"]
+        self.assertIn("테스트자이", text)
+        self.assertNotIn("💰", text)
+
+    def test_failed_lh_schedule_lookup_becomes_a_warning_and_shows_the_closing_day(self):
+        self.broken = {"lh-detail"}
+
+        out = self.run_main()
+
+        self.assert_warned(out, "LH 접수 일정 조회 실패 1건 (마감일만 표시)")
+        text = self.posts[0][1]["text"]
+        self.assertIn("화성동탄", text)
+        self.assertNotIn("일반 11/13", text)
+
+    def test_lh_answering_with_no_notices_is_reported_as_a_failed_source(self):
+        self.broken = {"lh-empty"}
+
+        out = self.run_main()
+
+        self.assert_warned(out, "LH 조회 실패: 최근 {}일 공고가 0건입니다. 응답 형식을 확인해 주세요.".format(cr.LH_DAYS))
+        self.assertIn(APT_LINE, self.posts[0][1]["text"])
+
+    def test_test_flag_sends_one_message_without_fetching_anything(self):
+        out = self.run_main("--test")
+
+        self.assertEqual([payload["text"] for _, payload in self.posts], ["✅ 청약 리포트 봇 연결 테스트 성공!"])
+        self.assertEqual(out, "테스트 메시지를 보냈습니다.\n")
+        self.assertEqual(self.http_get.call_count, 0)
+        self.assertFalse(self.seen_path.exists())
+
+    def test_test_flag_needs_the_token_and_the_chat_id(self):
+        with self.assertRaises(SystemExit) as ctx:
+            self.run_main("--test", TELEGRAM_CHAT_ID="")
+        self.assertEqual(str(ctx.exception), ".env에 TELEGRAM_BOT_TOKEN과 TELEGRAM_CHAT_ID를 먼저 넣어주세요.")
+        self.assertEqual(self.posts, [])
+
+    def test_get_chat_id_flag_only_looks_up_chats(self):
+        with mock.patch.object(cr, "cmd_get_chat_id") as lookup:
+            self.run_main("--get-chat-id", CHEONGYAK_SERVICE_KEY="")
+
+        self.assertEqual(lookup.call_args.args[0]["TELEGRAM_BOT_TOKEN"], "TOKEN")
+        self.assertEqual((self.http_get.call_count, self.posts), (0, []))
+
     def notify(self, *argv, **env):
         with mock.patch.object(sys, "argv", ["cheongyak_report.py"] + list(argv)), \
                 mock.patch.dict(os.environ, dict(self.ENV, **env), clear=True):
@@ -1292,6 +1413,11 @@ class MainTest(unittest.TestCase):
         self.notify("--dry-run")
         self.notify(TELEGRAM_CHAT_ID="")
         self.assertEqual(self.posts, [])
+
+    def test_failure_notice_that_cannot_be_sent_does_not_hide_the_original_error(self):
+        with mock.patch.object(cr, "http_post_json", side_effect=OSError("텔레그램 응답 없음")) as post:
+            self.notify()
+        self.assertEqual(post.call_count, 1)
 
 
 if __name__ == "__main__":
