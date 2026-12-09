@@ -166,7 +166,8 @@ def http_get_json(url, params=None, retries=3):
 def http_post_json(url, payload, retries=3):
     """JSON을 POST하고 응답 JSON을 돌려줍니다. 4xx·5xx라도 본문이 JSON이면 그 내용을 돌려줍니다.
 
-    연결이 끊기거나 응답이 없으면 잠시 뒤 다시 보냅니다. 서버가 거절한 응답(4xx·5xx)은 다시 보내도 같으므로 다시 보내지 않습니다.
+    연결이 끊기거나 응답이 없을 때, 서버 쪽 오류(5xx)일 때는 잠시 뒤 다시 보냅니다.
+    요청을 거절한 응답(4xx)은 다시 보내도 같으므로 다시 보내지 않습니다.
     """
     data = json.dumps(payload).encode("utf-8")
     for attempt in range(retries):
@@ -179,6 +180,10 @@ def http_post_json(url, payload, retries=3):
             # 텔레그램은 거절할 때도 {"ok": false, "description": ...}으로 이유를 알려 줍니다.
             with err:
                 body = err.read()
+            if err.code >= 500 and attempt < retries - 1:
+                # 텔레그램 쪽 일시 장애(502 등)입니다. 끝까지 안 되면 아래에서 마지막 응답을 그대로 돌려줍니다.
+                time.sleep(2 * (attempt + 1))
+                continue
             try:
                 return json.loads(body.decode("utf-8"))
             except ValueError:

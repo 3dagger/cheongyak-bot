@@ -978,8 +978,8 @@ class TelegramErrorTest(unittest.TestCase):
         self.assertEqual(str(ctx.exception), "텔레그램 전송 실패: Bad Request: chat not found")
 
     def test_error_without_json_body_stays_an_http_error(self):
-        error = self.http_error(502, b"<html>Bad Gateway</html>")
-        with mock.patch("urllib.request.urlopen", side_effect=error):
+        errors = [self.http_error(502, b"<html>Bad Gateway</html>") for _ in range(3)]
+        with mock.patch("urllib.request.urlopen", side_effect=errors), mock.patch("time.sleep"):
             with self.assertRaises(urllib.error.HTTPError):
                 cr.http_post_json("https://example.invalid", {})
 
@@ -1018,6 +1018,30 @@ class HttpPostRetryTest(unittest.TestCase):
             self.assertFalse(cr.http_post_json(self.URL, {})["ok"])
         self.assertEqual(urlopen.call_count, 1)
         sleep.assert_not_called()
+
+    def server_error(self, code, body):
+        return urllib.error.HTTPError(self.URL, code, "Server Error", {}, io.BytesIO(body))
+
+    def test_server_error_is_retried_until_it_goes_through(self):
+        answers = [self.server_error(502, b"<html>Bad Gateway</html>"),
+                   self.server_error(500, b'{"ok": false, "description": "Internal Server Error"}'),
+                   self.response({"ok": True})]
+        with mock.patch("urllib.request.urlopen", side_effect=answers) as urlopen, \
+                mock.patch("time.sleep") as sleep:
+            self.assertEqual(cr.http_post_json(self.URL, {}), {"ok": True})
+        self.assertEqual(urlopen.call_count, 3)
+        self.assertEqual([call.args[0] for call in sleep.call_args_list], [2, 4])
+
+    def test_server_error_that_lasts_is_reported_with_telegrams_reason(self):
+        answers = [self.server_error(500, b'{"ok": false, "description": "Internal Server Error"}')
+                   for _ in range(3)]
+        with mock.patch("urllib.request.urlopen", side_effect=answers) as urlopen, \
+                mock.patch("time.sleep") as sleep:
+            with self.assertRaises(RuntimeError) as ctx:
+                cr.send_telegram("TOKEN", "1", "hi")
+        self.assertEqual(str(ctx.exception), "텔레그램 전송 실패: Internal Server Error")
+        self.assertEqual(urlopen.call_count, 3)
+        self.assertEqual([call.args[0] for call in sleep.call_args_list], [2, 4])
 
     def test_report_still_goes_out_when_the_first_connection_drops(self):
         with mock.patch("urllib.request.urlopen", side_effect=[self.RESET, self.response({"ok": True})]), \
