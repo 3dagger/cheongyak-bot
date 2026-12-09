@@ -954,6 +954,47 @@ class TelegramErrorTest(unittest.TestCase):
                 cr.http_post_json("https://example.invalid", {})
 
 
+class HttpPostRetryTest(unittest.TestCase):
+    URL = "https://api.telegram.org/botTOKEN/sendMessage"
+    RESET = urllib.error.URLError(ConnectionResetError(104, "Connection reset by peer"))
+
+    @staticmethod
+    def response(body):
+        resp = mock.MagicMock()
+        resp.__enter__.return_value.read.return_value = json.dumps(body).encode("utf-8")
+        return resp
+
+    def test_dropped_connection_is_retried_until_it_goes_through(self):
+        answers = [self.RESET, TimeoutError("timed out"), self.response({"ok": True})]
+        with mock.patch("urllib.request.urlopen", side_effect=answers) as urlopen, \
+                mock.patch("time.sleep") as sleep:
+            self.assertEqual(cr.http_post_json(self.URL, {}), {"ok": True})
+        self.assertEqual(urlopen.call_count, 3)
+        self.assertEqual([call.args[0] for call in sleep.call_args_list], [2, 4])
+
+    def test_gives_up_after_the_last_attempt_without_sleeping_again(self):
+        with mock.patch("urllib.request.urlopen", side_effect=self.RESET) as urlopen, \
+                mock.patch("time.sleep") as sleep:
+            with self.assertRaises(urllib.error.URLError):
+                cr.http_post_json(self.URL, {})
+        self.assertEqual(urlopen.call_count, 3)
+        self.assertEqual([call.args[0] for call in sleep.call_args_list], [2, 4])
+
+    def test_rejection_from_the_server_is_not_retried(self):
+        body = json.dumps({"ok": False, "description": "Bad Request: chat not found"}).encode("utf-8")
+        error = urllib.error.HTTPError(self.URL, 400, "Bad Request", {}, io.BytesIO(body))
+        with mock.patch("urllib.request.urlopen", side_effect=error) as urlopen, \
+                mock.patch("time.sleep") as sleep:
+            self.assertFalse(cr.http_post_json(self.URL, {})["ok"])
+        self.assertEqual(urlopen.call_count, 1)
+        sleep.assert_not_called()
+
+    def test_report_still_goes_out_when_the_first_connection_drops(self):
+        with mock.patch("urllib.request.urlopen", side_effect=[self.RESET, self.response({"ok": True})]), \
+                mock.patch("time.sleep"):
+            cr.send_telegram("TOKEN", "1", "hi")
+
+
 class GetChatIdTest(unittest.TestCase):
     @staticmethod
     def http_error(code):
