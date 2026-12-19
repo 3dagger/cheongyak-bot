@@ -39,6 +39,42 @@ class TodayKstTest(unittest.TestCase):
         self.assertIn(cr.today_kst(), (before, datetime.now(cr.KST).date()))
 
 
+class QuietHoursTest(unittest.TestCase):
+    def test_reads_a_start_and_an_end_hour(self):
+        self.assertEqual(cr.parse_quiet_hours("23-7"), (23, 7))
+        self.assertEqual(cr.parse_quiet_hours(" 0 ~ 24 "), (0, 24))
+
+    def test_unreadable_or_empty_value_is_none(self):
+        for text in ("", None, "밤", "23", "23-25", "7시-9시", "-7", "23:00-07:00"):
+            with self.subTest(text=text):
+                self.assertIsNone(cr.parse_quiet_hours(text))
+
+    def at(self, hour, minute=0):
+        return datetime(2026, 11, 14, hour, minute, tzinfo=cr.KST)
+
+    def test_range_within_a_day_includes_the_start_and_excludes_the_end(self):
+        self.assertEqual([cr.in_quiet_hours((1, 7), self.at(h)) for h in (0, 1, 6, 7)],
+                         [False, True, True, False])
+        self.assertTrue(cr.in_quiet_hours((1, 7), self.at(6, 59)))
+
+    def test_range_can_cross_midnight(self):
+        self.assertEqual([cr.in_quiet_hours((23, 7), self.at(h)) for h in (22, 23, 0, 6, 7, 12)],
+                         [False, True, True, True, False, False])
+
+    def test_hour_is_korean_whatever_the_machine_timezone(self):
+        # 예약 실행 시각 18:17 UTC는 한국 시간으로 03:17입니다.
+        self.assertTrue(cr.in_quiet_hours((23, 7), datetime(2026, 11, 14, 18, 17, tzinfo=timezone.utc)))
+        self.assertFalse(cr.in_quiet_hours((23, 7), datetime(2026, 11, 14, 3, 17, tzinfo=timezone.utc)))
+
+    def test_no_setting_or_an_empty_range_is_never_quiet(self):
+        self.assertFalse(cr.in_quiet_hours(None, self.at(3)))
+        self.assertFalse(cr.in_quiet_hours((7, 7), self.at(7)))
+        self.assertTrue(cr.in_quiet_hours((0, 24), self.at(23, 59)))
+
+    def test_defaults_to_now(self):
+        self.assertTrue(cr.in_quiet_hours((0, 24)))
+
+
 class NormDateTest(unittest.TestCase):
     def test_compact_and_dotted_dates_become_iso(self):
         self.assertEqual(cr.norm_date("20261105"), "2026-11-05")
@@ -1352,6 +1388,23 @@ class MainTest(unittest.TestCase):
         self.assertEqual(out, "2026-11-13 리포트 전송 완료 (공고 0건 조회)\n"
                               "리포트 내용: 소식 없음\n" + warning + "\n")
 
+    def test_report_is_sent_without_a_sound_only_in_quiet_hours(self):
+        # 0-24는 하루 종일이라 실행 시각과 상관없이 조용한 시간대입니다.
+        out = self.run_main(QUIET_HOURS="0-24")
+        self.assertIs(self.posts[0][1]["disable_notification"], True)
+        self.assertEqual(self.posts[0][1]["text"], FIRST_REPORT)
+        self.assertTrue(out.endswith("조용한 시간대라 알림 없이 보냈습니다 (QUIET_HOURS=0-24)\n"))
+
+        out = self.run_main()
+        self.assertNotIn("disable_notification", self.posts[1][1])
+        self.assertNotIn("조용한 시간대", out)
+
+    def test_unreadable_quiet_hours_becomes_a_warning_and_the_sound_stays_on(self):
+        out = self.run_main(QUIET_HOURS="밤 11시")
+
+        self.assert_warned(out, "QUIET_HOURS를 읽을 수 없습니다: 밤 11시 (예: 23-7)")
+        self.assertNotIn("disable_notification", self.posts[0][1])
+
     def test_second_run_of_the_day_is_skipped_only_when_asked(self):
         self.run_main(SKIP_IF_SENT_TODAY="true")
         calls = self.http_get.call_count
@@ -1471,6 +1524,11 @@ class MainTest(unittest.TestCase):
         self.assertEqual(self.posts[0][1]["text"],
                          "❗ <b>청약 리포트 생성 실패</b>\nOSError: &lt;청약홈&gt; 응답 없음\n"
                          '<a href="https://github.com/me/cheongyak-bot/actions/runs/123">실행 로그</a>')
+
+    def test_failure_notice_is_silent_in_quiet_hours_too(self):
+        self.notify(QUIET_HOURS="0-24")
+        self.notify(QUIET_HOURS="엉뚱한 값")
+        self.assertEqual([payload.get("disable_notification") for _, payload in self.posts], [True, None])
 
     def test_failure_notice_is_skipped_on_dry_run_or_without_a_chat(self):
         self.notify("--dry-run")

@@ -31,6 +31,7 @@ jobs:
       # 레포 변수(Settings → Secrets and variables → Actions → Variables)로 바꿉니다. 없으면 서울,경기,인천
       AREA_FILTER: ${{ vars.AREA_FILTER || '서울,경기,인천' }}
       SEND_WHEN_EMPTY: ${{ vars.SEND_WHEN_EMPTY }}
+      QUIET_HOURS: ${{ vars.QUIET_HOURS }}
       # 외부 호출과 예약 실행이 둘 다 돌아도 하루 한 번만 보낸다. 수동 실행에서 force를 켜면 다시 보낸다
       SKIP_IF_SENT_TODAY: ${{ !inputs.force }}
       CHEONGYAK_SERVICE_KEY: ${{ secrets.CHEONGYAK_SERVICE_KEY }}
