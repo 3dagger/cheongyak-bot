@@ -1126,8 +1126,11 @@ def main():
     if area_filter:
         items = [r for r in items if in_area(r, area_filter)]
 
+    # EXCLUDE_TYPES로 뺄 공고는 주택형별 조회를 하지 않습니다. 리포트에 없는 공고 때문에 조회 실패 경고가 붙지 않게 합니다.
+    exclude_types = parse_exclude_types(cfg.get("EXCLUDE_TYPES", ""))
     targets = [r for r in items
-               if r["_type"] in MODEL_ENDPOINTS and last_date(r) >= today.isoformat()]
+               if r["_type"] in MODEL_ENDPOINTS and last_date(r) >= today.isoformat()
+               and not excluded_type(r, exclude_types)]
     failed = attach_model_details(service_key, targets)
     if failed:
         warnings.append("특공 세대수·분양가 조회 실패 {}건".format(failed))
@@ -1137,7 +1140,7 @@ def main():
         warnings.append("LH 접수 일정 조회 실패 {}건 (마감일만 표시)".format(failed))
     items = merge_lh_into_applyhome(items)
     # LH 공고가 청약홈 공고에 합쳐지면 유형이 청약홈 쪽(국민 등)으로 나오므로, 합친 다음에 뺍니다.
-    exclude_types = parse_exclude_types(cfg.get("EXCLUDE_TYPES", ""))
+    # 그래서 LH 접수 일정은 뺄 공고인지 알기 전에 조회합니다.
     if exclude_types:
         items = [r for r in items if not excluded_type(r, exclude_types)]
 
