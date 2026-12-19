@@ -1043,6 +1043,35 @@ class HttpPostRetryTest(unittest.TestCase):
         self.assertEqual(urlopen.call_count, 3)
         self.assertEqual([call.args[0] for call in sleep.call_args_list], [2, 4])
 
+    def too_many_requests(self, retry_after=None):
+        body = {"ok": False, "error_code": 429,
+                "description": "Too Many Requests: retry after {}".format(retry_after)}
+        if retry_after is not None:
+            body["parameters"] = {"retry_after": retry_after}
+        return urllib.error.HTTPError(self.URL, 429, "Too Many Requests", {},
+                                      io.BytesIO(json.dumps(body).encode("utf-8")))
+
+    def test_too_many_requests_waits_as_long_as_telegram_asks(self):
+        answers = [self.too_many_requests(3), self.response({"ok": True})]
+        with mock.patch("urllib.request.urlopen", side_effect=answers) as urlopen, \
+                mock.patch("time.sleep") as sleep:
+            self.assertEqual(cr.http_post_json(self.URL, {}), {"ok": True})
+        self.assertEqual(urlopen.call_count, 2)
+        self.assertEqual([call.args[0] for call in sleep.call_args_list], [4])
+
+    def test_too_many_requests_is_reported_when_the_wait_is_long_or_missing(self):
+        for retry_after in (cr.RETRY_AFTER_MAX + 1, None, "soon", True):
+            with self.subTest(retry_after=retry_after):
+                with mock.patch("urllib.request.urlopen",
+                                side_effect=[self.too_many_requests(retry_after)]) as urlopen, \
+                        mock.patch("time.sleep") as sleep:
+                    with self.assertRaises(RuntimeError) as ctx:
+                        cr.send_telegram("TOKEN", "1", "hi")
+                self.assertEqual(str(ctx.exception),
+                                 "텔레그램 전송 실패: Too Many Requests: retry after {}".format(retry_after))
+                self.assertEqual(urlopen.call_count, 1)
+                sleep.assert_not_called()
+
     def test_report_still_goes_out_when_the_first_connection_drops(self):
         with mock.patch("urllib.request.urlopen", side_effect=[self.RESET, self.response({"ok": True})]), \
                 mock.patch("time.sleep"):
