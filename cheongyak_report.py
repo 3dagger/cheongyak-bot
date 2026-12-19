@@ -67,6 +67,7 @@ KIND_ORDER = {"APT": 0, "무순위·잔여": 1, "임의공급": 1}
 SQM_PER_PYEONG = 3.3058  # 흔히 말하는 "34평"은 공급면적(전용+주거공용)을 이 값으로 나눈 것입니다.
 MAX_PRICE_GROUPS = 4  # 평형이 이보다 많으면 줄이 길어져, 가장 작은 평형과 가장 큰 평형만 표시합니다.
 DETAIL_FAILURE_LIMIT = 3  # 공고별 상세 조회가 연달아 이만큼 실패하면 API 장애로 보고 남은 공고는 조회하지 않습니다.
+RETRY_AFTER_MAX = 30  # 텔레그램이 429로 알려 준 대기 시간(초)이 이보다 길면 기다리지 않고 전송 실패로 둡니다.
 # 청약홈 API가 잠깐 APT를 0건으로 돌려줄 때가 있어(2026-11 확인), 0건이면 이 초만큼 기다렸다가 다시 받습니다.
 APT_RETRY_WAITS = (300, 300)
 
@@ -163,11 +164,26 @@ def http_get_json(url, params=None, retries=3):
     return json.loads(http_get(url, params, retries))
 
 
+def retry_after(body):
+    """텔레그램의 429 응답에서 다시 보내기까지 기다릴 시간(초)을 읽습니다.
+
+    알려 준 시간보다 1초 더 기다립니다. 값이 없거나 RETRY_AFTER_MAX보다 길면 None입니다.
+    """
+    try:
+        wait = json.loads(body.decode("utf-8"))["parameters"]["retry_after"]
+    except (ValueError, KeyError, TypeError):
+        return None
+    if isinstance(wait, bool) or not isinstance(wait, (int, float)) or not 0 <= wait <= RETRY_AFTER_MAX:
+        return None
+    return wait + 1
+
+
 def http_post_json(url, payload, retries=3):
     """JSON을 POST하고 응답 JSON을 돌려줍니다. 4xx·5xx라도 본문이 JSON이면 그 내용을 돌려줍니다.
 
     연결이 끊기거나 응답이 없을 때, 서버 쪽 오류(5xx)일 때는 잠시 뒤 다시 보냅니다.
-    요청을 거절한 응답(4xx)은 다시 보내도 같으므로 다시 보내지 않습니다.
+    요청을 거절한 응답(4xx)은 다시 보내도 같으므로 다시 보내지 않습니다. 너무 자주 보냈다는 429만
+    텔레그램이 알려 준 시간만큼 기다렸다가 다시 보냅니다.
     """
     data = json.dumps(payload).encode("utf-8")
     for attempt in range(retries):
@@ -180,9 +196,11 @@ def http_post_json(url, payload, retries=3):
             # 텔레그램은 거절할 때도 {"ok": false, "description": ...}으로 이유를 알려 줍니다.
             with err:
                 body = err.read()
-            if err.code >= 500 and attempt < retries - 1:
-                # 텔레그램 쪽 일시 장애(502 등)입니다. 끝까지 안 되면 아래에서 마지막 응답을 그대로 돌려줍니다.
-                time.sleep(2 * (attempt + 1))
+            # 5xx는 텔레그램 쪽 일시 장애이고, 429는 몇 초 뒤에 다시 보내라는 답입니다.
+            # 끝까지 안 되면 아래에서 마지막 응답을 그대로 돌려줍니다.
+            wait = 2 * (attempt + 1) if err.code >= 500 else retry_after(body) if err.code == 429 else None
+            if wait is not None and attempt < retries - 1:
+                time.sleep(wait)
                 continue
             try:
                 return json.loads(body.decode("utf-8"))
