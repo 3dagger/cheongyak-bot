@@ -93,6 +93,8 @@ SH_ROW_RE = re.compile(r"getDetailView\('(\d+)'\).*?>(.*?)</a>.*?(\d{4}-\d{2}-\d
 
 ISO_DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 KST = timezone(timedelta(hours=9))
+# QUIET_HOURS 설정의 "23-7"(시작 시-끝 시, 한국 시간) 형식입니다.
+QUIET_HOURS_RE = re.compile(r"\s*(\d{1,2})\s*[-~]\s*(\d{1,2})\s*$")
 WEEKDAY_KO = ["월", "화", "수", "목", "금", "토", "일"]
 # 폰 화면에서 줄이 넘어가면 들여쓰기가 풀려 공고 경계가 안 보이므로, 공고명은 이 글자 수에서 자릅니다.
 TITLE_MAX = 40
@@ -136,7 +138,7 @@ def load_config():
             key, val = line.split("=", 1)
             cfg[key.strip()] = val.strip().strip('"').strip("'")
     for key in ("CHEONGYAK_SERVICE_KEY", "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID",
-                "AREA_FILTER", "SEND_WHEN_EMPTY", "SKIP_IF_SENT_TODAY"):
+                "AREA_FILTER", "SEND_WHEN_EMPTY", "SKIP_IF_SENT_TODAY", "QUIET_HOURS"):
         if os.environ.get(key):
             cfg[key] = os.environ[key]
     return cfg
@@ -216,6 +218,26 @@ def http_post_json(url, payload, retries=3):
 def today_kst(now=None):
     """실행하는 기기의 시간대와 상관없이 한국 날짜를 돌려줍니다. 접수일·마감일이 한국 날짜이기 때문입니다."""
     return (now or datetime.now(timezone.utc)).astimezone(KST).date()
+
+
+def parse_quiet_hours(text):
+    """QUIET_HOURS의 "23-7"을 (23, 7)로 읽습니다. 비어 있거나 읽을 수 없으면 None입니다."""
+    match = QUIET_HOURS_RE.match(text or "")
+    if not match:
+        return None
+    start, end = int(match.group(1)), int(match.group(2))
+    return (start, end) if start <= 24 and end <= 24 else None
+
+
+def in_quiet_hours(quiet, now=None):
+    """지금이 조용한 시간대(한국 시간으로 시작 시 이상, 끝 시 미만)인지 봅니다. 23-7처럼 자정을 넘겨도 됩니다."""
+    if not quiet:
+        return False
+    start, end = quiet
+    hour = (now or datetime.now(timezone.utc)).astimezone(KST).hour
+    if start <= end:
+        return start <= hour < end
+    return hour >= start or hour < end
 
 
 def norm_date(val):
@@ -976,12 +998,14 @@ def split_message(text, limit=3800):
     return chunks
 
 
-def send_telegram(token, chat_id, text):
+def send_telegram(token, chat_id, text, silent=False):
+    """메시지를 보냅니다. silent면 메시지는 그대로 가고 받는 쪽에서 알림음·진동만 울리지 않습니다."""
     for chunk in split_message(text):
-        result = http_post_json(
-            "https://api.telegram.org/bot{}/sendMessage".format(token),
-            {"chat_id": chat_id, "text": chunk, "parse_mode": "HTML",
-             "disable_web_page_preview": True})
+        payload = {"chat_id": chat_id, "text": chunk, "parse_mode": "HTML",
+                   "disable_web_page_preview": True}
+        if silent:
+            payload["disable_notification"] = True
+        result = http_post_json("https://api.telegram.org/bot{}/sendMessage".format(token), payload)
         if not result.get("ok"):
             raise RuntimeError("텔레그램 전송 실패: {}".format(result.get("description") or result))
 
@@ -1075,6 +1099,10 @@ def main():
     if unknown:
         warnings.append("AREA_FILTER에서 알 수 없는 지역: {} (예: 서울,경기,인천)".format(", ".join(unknown)))
 
+    quiet = parse_quiet_hours(cfg.get("QUIET_HOURS", ""))
+    if quiet is None and cfg.get("QUIET_HOURS", "").strip():
+        warnings.append("QUIET_HOURS를 읽을 수 없습니다: {} (예: 23-7)".format(cfg["QUIET_HOURS"].strip()))
+
     items = fetch_notices_retrying(service_key, since, waits=() if args.dry_run else APT_RETRY_WAITS)
     if not any(r["_type"] == "APT" for r in items):
         warnings.append("청약홈 APT 공고가 0건입니다. API 응답을 확인해 주세요.")
@@ -1108,9 +1136,13 @@ def main():
     if not counts and not warnings and cfg.get("SEND_WHEN_EMPTY", "true").lower() == "false":
         print("새 소식 없음, 전송 생략 (SEND_WHEN_EMPTY=false)")
     else:
-        send_telegram(token, chat_id, report)
+        # 예약 실행이 새벽에 시작되는 날이 있어, 조용한 시간대에는 알림음 없이 보냅니다.
+        silent = in_quiet_hours(quiet)
+        send_telegram(token, chat_id, report, silent)
         print("{} 리포트 전송 완료 (공고 {}건 조회)".format(today.isoformat(), len(items)))
         print("리포트 내용: " + (" · ".join("{} {}건".format(*count) for count in counts) or "소식 없음"))
+        if silent:
+            print("조용한 시간대라 알림 없이 보냈습니다 (QUIET_HOURS={})".format(cfg["QUIET_HOURS"].strip()))
     log_warnings(warnings)
     save_seen(seen, items, today)
     mark_sent(today)
@@ -1130,7 +1162,7 @@ def notify_failure(err):
             os.environ.get("GITHUB_SERVER_URL", "https://github.com"),
             os.environ.get("GITHUB_REPOSITORY", ""), run_id)
     try:
-        send_telegram(token, chat_id, text)
+        send_telegram(token, chat_id, text, in_quiet_hours(parse_quiet_hours(cfg.get("QUIET_HOURS", ""))))
     except Exception:  # noqa: BLE001 - 텔레그램 자체가 원인이면 알릴 방법이 없습니다
         pass
 
