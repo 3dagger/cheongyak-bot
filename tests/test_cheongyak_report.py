@@ -1458,6 +1458,14 @@ class MainTest(unittest.TestCase):
         self.assertNotIn("테스트자이", text)
         self.assertIn("<b>🆕 새로 올라온 공고 (어제~오늘)</b>\n\n" + "\n\n".join([LH_LINE, SH_LINE]), text)
 
+    def test_details_of_an_excluded_notice_are_not_looked_up(self):
+        self.broken = {"model"}
+
+        out = self.run_main(EXCLUDE_TYPES="민영")
+
+        self.assertNotIn("getAPTLttotPblancMdl", [call.args[0].rsplit("/", 1)[1] for call in self.http_get.call_args_list])
+        self.assertNotIn("⚠️", self.posts[0][1]["text"] + out)
+
     def test_types_are_excluded_after_lh_is_merged_into_applyhome(self):
         with mock.patch.object(cr, "merge_lh_into_applyhome", wraps=cr.merge_lh_into_applyhome) as merge:
             self.run_main(EXCLUDE_TYPES="LH")
