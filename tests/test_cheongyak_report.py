@@ -1342,6 +1342,16 @@ class MainTest(unittest.TestCase):
         self.assertEqual(self.posts[0][1]["text"], "🏠 <b>청약 데일리 리포트</b> · 11/13(금)\n\n"
                                                    "오늘은 새로운 공고·접수 소식이 없습니다.")
 
+    def test_quiet_day_with_a_warning_is_sent_even_when_send_when_empty_is_false(self):
+        out = self.run_main(AREA_FILTER="부산,서을", SEND_WHEN_EMPTY="false")
+
+        warning = "⚠️ AREA_FILTER에서 알 수 없는 지역: 서을 (예: 서울,경기,인천)"
+        self.assertEqual([payload["text"] for _, payload in self.posts],
+                         ["🏠 <b>청약 데일리 리포트</b> · 11/13(금)\n\n"
+                          "오늘은 새로운 공고·접수 소식이 없습니다.\n\n" + warning])
+        self.assertEqual(out, "2026-11-13 리포트 전송 완료 (공고 0건 조회)\n"
+                              "리포트 내용: 소식 없음\n" + warning + "\n")
+
     def test_second_run_of_the_day_is_skipped_only_when_asked(self):
         self.run_main(SKIP_IF_SENT_TODAY="true")
         calls = self.http_get.call_count
