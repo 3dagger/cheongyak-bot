@@ -34,6 +34,7 @@ jobs:
       QUIET_HOURS: ${{ vars.QUIET_HOURS }}
       EXCLUDE_TYPES: ${{ vars.EXCLUDE_TYPES }}
       SHOW_SECOND_RANK: ${{ vars.SHOW_SECOND_RANK }}
+      SPECIAL_KINDS: ${{ vars.SPECIAL_KINDS }}
       # 외부 호출과 예약 실행이 둘 다 돌아도 하루 한 번만 보낸다. 수동 실행에서 force를 켜면 다시 보낸다
       SKIP_IF_SENT_TODAY: ${{ !inputs.force }}
       CHEONGYAK_SERVICE_KEY: ${{ secrets.CHEONGYAK_SERVICE_KEY }}

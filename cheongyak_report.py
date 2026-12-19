@@ -45,12 +45,19 @@ ENDPOINTS = [
 EXCLUDE_HOUSE_TYPES = ("오피스텔",)
 # 아직 접수 중인 공고를 주택형별로 다시 조회할 엔드포인트와, 공고 단위로 합산할 특별공급 세대수 필드입니다.
 # 분양가(LTTOT_TOP_AMOUNT)가 있으면 평형별 최고가도 붙습니다. 무순위·임의공급은 특공이 없어 분양가만 씁니다.
+# 이 가운데 SPECIAL_KINDS 설정으로 고른 종류만 합산합니다.
 MODEL_ENDPOINTS = {
-    "APT": ("getAPTLttotPblancMdl", (("신생아", "NWBB_HSHLDCO"), ("신혼", "NWWDS_HSHLDCO"))),
+    "APT": ("getAPTLttotPblancMdl", (
+        ("신생아", "NWBB_HSHLDCO"), ("신혼", "NWWDS_HSHLDCO"), ("생애최초", "LFE_FRST_HSHLDCO"),
+        ("다자녀", "MNYCH_HSHLDCO"), ("노부모", "OLD_PARNTS_SUPORT_HSHLDCO"), ("청년", "YGMN_HSHLDCO"))),
     "무순위·잔여": ("getRemndrLttotPblancMdl", ()),
     "임의공급": ("getOPTLttotPblancMdl", ()),
-    "공공지원 민간임대": ("getPblPvtRentLttotPblancMdl", (("신혼", "SPSPLY_NEW_MRRG_HSHLDCO"),)),
+    "공공지원 민간임대": ("getPblPvtRentLttotPblancMdl", (
+        ("신혼", "SPSPLY_NEW_MRRG_HSHLDCO"), ("청년", "SPSPLY_YGMN_HSHLDCO"), ("고령자", "SPSPLY_AGED_HSHLDCO"))),
 }
+# SPECIAL_KINDS 설정에 쓸 수 있는 특별공급 종류입니다. 👶 줄과 섹션 제목에 이 순서로 나옵니다.
+SPECIAL_KINDS = ("신생아", "신혼", "생애최초", "다자녀", "노부모", "청년", "고령자")
+DEFAULT_SPECIAL_KINDS = ("신생아", "신혼")
 # 접수 단계별 (라벨, 시작일 필드, 종료일 필드). 지역별로 나뉜 1순위는 가장 이른 시작~가장 늦은 종료로 묶습니다.
 PHASES = [
     ("특공", ("SPSPLY_RCEPT_BGNDE",), ("SPSPLY_RCEPT_ENDDE",)),
@@ -145,7 +152,7 @@ def load_config():
             cfg[key.strip()] = val.strip().strip('"').strip("'")
     for key in ("CHEONGYAK_SERVICE_KEY", "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID",
                 "AREA_FILTER", "SEND_WHEN_EMPTY", "SKIP_IF_SENT_TODAY", "QUIET_HOURS",
-                "EXCLUDE_TYPES", "SHOW_SECOND_RANK"):
+                "EXCLUDE_TYPES", "SHOW_SECOND_RANK", "SPECIAL_KINDS"):
         if os.environ.get(key):
             cfg[key] = os.environ[key]
     return cfg
@@ -350,8 +357,8 @@ def top_prices(models):
     return [(size, amount, to_pyeong(area)) for size, (amount, area) in sorted(best.items())]
 
 
-def attach_model_details(service_key, rows):
-    """공고별 주택형 조회로 신생아·신혼 특별공급 세대수(row["_special"])와 평형별 최고 분양가(row["_prices"])를 붙입니다.
+def attach_model_details(service_key, rows, kinds=DEFAULT_SPECIAL_KINDS):
+    """공고별 주택형 조회로 kinds에 든 특별공급 세대수(row["_special"])와 평형별 최고 분양가(row["_prices"])를 붙입니다.
 
     조회에 실패한 건수를 돌려줍니다.
     """
@@ -365,7 +372,7 @@ def attach_model_details(service_key, rows):
         })
         models = body.get("data") or []
         row["_special"] = {label: sum(to_int(m.get(name)) for m in models)
-                           for label, name in fields}
+                           for label, name in fields if label in kinds}
         row["_prices"] = top_prices(models)
     return lookup_each(rows, lookup)
 
@@ -422,6 +429,24 @@ def parse_area_filter(text):
     return result
 
 
+def parse_special_kinds(text):
+    """쉼표로 구분한 SPECIAL_KINDS를 (종류 목록, 알아보지 못한 항목 목록)으로 읽습니다.
+
+    '신혼부부'·'노부모부양'처럼 써도 알아보고, 순서는 SPECIAL_KINDS에 맞춥니다.
+    비어 있거나 알아본 종류가 하나도 없으면 DEFAULT_SPECIAL_KINDS를 돌려줍니다.
+    """
+    chosen, unknown = set(), []
+    for item in (part.strip() for part in text.split(",")):
+        if not item:
+            continue
+        kind = next((kind for kind in SPECIAL_KINDS if kind in item), None)
+        if kind:
+            chosen.add(kind)
+        else:
+            unknown.append(item)
+    return tuple(kind for kind in SPECIAL_KINDS if kind in chosen) or DEFAULT_SPECIAL_KINDS, unknown
+
+
 def unknown_areas(area_filter):
     """지역 필터에서 시·도 이름으로 알아보지 못한 항목을 돌려줍니다. 이런 항목은 어떤 공고와도 맞지 않습니다."""
     known = {short for short, _ in REGION_NAMES}
@@ -466,11 +491,11 @@ def lh_phase_label(target):
     return target or "접수"
 
 
-def lh_schedule(rows):
-    """LH 공급일정(dsSplScdl)을 [(라벨, 시작일, 종료일)]과 신생아·신혼 특공 여부로 바꿉니다."""
+def lh_schedule(rows, kinds=DEFAULT_SPECIAL_KINDS):
+    """LH 공급일정(dsSplScdl)을 [(라벨, 시작일, 종료일)]과 kinds에 든 특공 여부로 바꿉니다."""
     spans = {}
     targets = [field(row, "HS_SBSC_ACP_TRG_CD_NM").strip() for row in rows]
-    family = {label: None for label in ("신생아", "신혼") if any(label in t for t in targets)}
+    family = {label: None for label in kinds if any(label in t for t in targets)}
     for row, target in zip(rows, targets):
         dates = ["-".join(m) for m in LH_DATE_RE.findall(field(row, "ACP_DTTM"))]
         if not dates:
@@ -487,8 +512,8 @@ def lh_dataset(body, name):
     return next((p[name] for p in parts if isinstance(p, dict) and name in p), [])
 
 
-def attach_lh_schedules(service_key, rows):
-    """LH 공고별 상세정보로 단계별 접수일, 신생아·신혼 특공 여부, 청약홈 주택관리번호를 붙입니다.
+def attach_lh_schedules(service_key, rows, kinds=DEFAULT_SPECIAL_KINDS):
+    """LH 공고별 상세정보로 단계별 접수일, kinds에 든 특공 여부, 청약홈 주택관리번호를 붙입니다.
 
     조회에 실패한 건수를 돌려줍니다. 실패한 공고는 목록에서 받은 마감일로 리포트합니다.
     """
@@ -499,7 +524,7 @@ def attach_lh_schedules(service_key, rows):
         if match:
             row["HOUSE_MANAGE_NO"] = match.group(1)
         schedule = lh_dataset(body, "dsSplScdl")
-        steps, family = lh_schedule(schedule)
+        steps, family = lh_schedule(schedule, kinds)
         if steps:
             row["_phases"] = row["_lh_steps"] = steps
         if family:
@@ -897,8 +922,10 @@ def same_announcement(items, today_s):
     return [(day, sorted(rows, key=sort_key)) for day, rows in sorted(groups.items()) if len(rows) > 1]
 
 
-def build_report(items, today, warnings=(), seen=None):
+def build_report(items, today, warnings=(), seen=None, kinds=DEFAULT_SPECIAL_KINDS):
     """리포트 본문과 섹션별 건수 [(섹션, 건수)]를 돌려줍니다. 실을 공고가 없으면 건수 목록이 비어 있습니다.
+
+    kinds는 특공 예정 섹션의 제목에 쓰는 특별공급 종류입니다. 어떤 공고가 그 섹션에 드는지는 row["_special"]이 정합니다.
 
     한 공고가 여러 섹션에 해당하면 처음 나오는 섹션에서만 자세히 쓰고, 그다음부터는 한 줄로 줄입니다.
     """
@@ -955,8 +982,8 @@ def build_report(items, today, warnings=(), seen=None):
 
     add_section("새 공고", "🆕 새로 올라온 공고 ({})".format(
         "어제~오늘" if seen is None else "지난 리포트 이후"), new_notices)
-    add_section("특공 예정", "👶 신생아·신혼 특공 접수 예정 ({}일 내)".format(UPCOMING_DAYS), family, starts_soon,
-                soonest=True)
+    add_section("특공 예정", "👶 {} 특공 접수 예정 ({}일 내)".format("·".join(kinds), UPCOMING_DAYS), family,
+                starts_soon, soonest=True)
     # 접수는 대부분 하루뿐이라 시작과 마감을 따로 두면 같은 단지가 두 번 나옵니다. 날짜별로 묶고,
     # 그 섹션에 올라온 이유가 된 접수 단계를 굵게 표시합니다.
     add_section("오늘 접수", "📬 오늘 접수 (시작·마감)", having(due_today), due_today, bold=True)
@@ -1146,6 +1173,11 @@ def main():
     if unknown:
         warnings.append("AREA_FILTER에서 알 수 없는 지역: {} (예: 서울,경기,인천)".format(", ".join(unknown)))
 
+    kinds, unknown = parse_special_kinds(cfg.get("SPECIAL_KINDS", ""))
+    if unknown:
+        warnings.append("SPECIAL_KINDS에서 알 수 없는 종류: {} (쓸 수 있는 값: {})".format(
+            ", ".join(unknown), ",".join(SPECIAL_KINDS)))
+
     quiet = parse_quiet_hours(cfg.get("QUIET_HOURS", ""))
     if quiet is None and cfg.get("QUIET_HOURS", "").strip():
         warnings.append("QUIET_HOURS를 읽을 수 없습니다: {} (예: 23-7)".format(cfg["QUIET_HOURS"].strip()))
@@ -1165,11 +1197,11 @@ def main():
     targets = [r for r in items
                if r["_type"] in MODEL_ENDPOINTS and last_date(r) >= today.isoformat()
                and not excluded_type(r, exclude_types)]
-    failed = attach_model_details(service_key, targets)
+    failed = attach_model_details(service_key, targets, kinds)
     if failed:
         warnings.append("특공 세대수·분양가 조회 실패 {}건".format(failed))
     lh_targets = [r for r in items if r["_type"] == "LH" and last_date(r) >= today.isoformat()]
-    failed = attach_lh_schedules(service_key, lh_targets)
+    failed = attach_lh_schedules(service_key, lh_targets, kinds)
     if failed:
         warnings.append("LH 접수 일정 조회 실패 {}건 (마감일만 표시)".format(failed))
     items = merge_lh_into_applyhome(items)
@@ -1181,7 +1213,7 @@ def main():
         attach_second_rank(items)
 
     seen = load_seen()
-    report, counts = build_report(items, today, warnings, seen)
+    report, counts = build_report(items, today, warnings, seen, kinds)
 
     if args.dry_run:
         print(report)
