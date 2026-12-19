@@ -181,6 +181,31 @@ class ParseAreaFilterTest(unittest.TestCase):
         self.assertEqual(cr.unknown_areas(cr.parse_area_filter("부산광역시,제주도")), [])
 
 
+class ParseSpecialKindsTest(unittest.TestCase):
+    def test_empty_setting_is_the_default_kinds(self):
+        for text in ("", " ", " , "):
+            with self.subTest(text=text):
+                self.assertEqual(cr.parse_special_kinds(text), (("신생아", "신혼"), []))
+
+    def test_kinds_follow_the_fixed_order_whatever_order_they_are_written_in(self):
+        self.assertEqual(cr.parse_special_kinds("생애최초, 신혼,신생아"), (("신생아", "신혼", "생애최초"), []))
+        self.assertEqual(cr.parse_special_kinds("다자녀"), (("다자녀",), []))
+        self.assertEqual(cr.parse_special_kinds(",".join(cr.SPECIAL_KINDS)), (cr.SPECIAL_KINDS, []))
+
+    def test_longer_names_and_repeats_are_understood(self):
+        self.assertEqual(cr.parse_special_kinds("신혼부부,노부모부양,다자녀가구,신혼"), (("신혼", "다자녀", "노부모"), []))
+
+    def test_unknown_names_are_reported(self):
+        self.assertEqual(cr.parse_special_kinds("신혼,장애인,기관추천"), (("신혼",), ["장애인", "기관추천"]))
+        # 알아본 종류가 하나도 없으면 기본값으로 돌아갑니다.
+        self.assertEqual(cr.parse_special_kinds("장애인"), (("신생아", "신혼"), ["장애인"]))
+
+    def test_every_kind_has_a_field_in_some_lookup(self):
+        fields = {label for _, pairs in cr.MODEL_ENDPOINTS.values() for label, _ in pairs}
+        self.assertEqual(fields, set(cr.SPECIAL_KINDS))
+        self.assertLessEqual(set(cr.DEFAULT_SPECIAL_KINDS), set(cr.SPECIAL_KINDS))
+
+
 class InAreaTest(unittest.TestCase):
     def test_regular_region(self):
         self.assertTrue(cr.in_area({"SUBSCRPT_AREA_CODE_NM": "서울"}, ["서울", "경기"]))
@@ -268,6 +293,14 @@ class LhScheduleTest(unittest.TestCase):
         self.assertEqual(steps, [("특공", "2026-11-10", "2026-11-12"),
                                  ("일반", "2026-11-13", "2026-11-13")])
         self.assertEqual(family, {"신생아": None, "신혼": None})
+
+    def test_schedule_detects_only_the_special_supply_kinds_asked_for(self):
+        rows = [{"HS_SBSC_ACP_TRG_CD_NM": target, "ACP_DTTM": "2026.11.10 10:00 ~ 2026.11.11 17:00"}
+                for target in ("노부모부양 특별공급", "생애최초 특별공급", "신혼부부 특별공급", "다자녀가구 특별공급")]
+        self.assertEqual(cr.lh_schedule(rows)[1], {"신혼": None})
+        self.assertEqual(cr.lh_schedule(rows, ("생애최초", "다자녀", "노부모", "청년"))[1],
+                         {"생애최초": None, "다자녀": None, "노부모": None})
+        self.assertEqual(cr.lh_schedule(rows, ("신생아",))[1], {})
 
     def test_negotiated_transferor_joins_the_special_supply_phase(self):
         rows = [
@@ -796,6 +829,16 @@ class BuildReportTest(unittest.TestCase):
             "▪️ <b>b</b>\n   서울 · APT\n   📅 <b>특공 11/14</b> → 1순위 11/16",
         ])
 
+    def test_upcoming_section_is_titled_with_the_special_supply_kinds_asked_for(self):
+        row = self.row("a", "서울", [("특공", "2026-11-16", "2026-11-16")], _special={"생애최초": 7})
+        seen = {row["_id"]: "2026-11-01"}
+        report, counts = cr.build_report([row], TODAY, seen=seen, kinds=("신생아", "신혼", "생애최초"))
+        self.assertEqual(self.sections(report)[0].splitlines()[0],
+                         "<b>👶 신생아·신혼·생애최초 특공 접수 예정 (14일 내)</b>")
+        self.assertEqual(counts, [("특공 예정", 1)])
+        self.assertIn("   👶 생애최초 7", report)
+        self.assertIn("<b>👶 신생아·신혼 특공 접수 예정 (14일 내)</b>", cr.build_report([row], TODAY, seen=seen)[0])
+
     def test_a_notice_is_written_in_full_only_in_the_first_section_it_appears_in(self):
         row = self.row("a", "서울", [("특공", "2026-11-13", "2026-11-13"), ("1순위", "2026-11-14", "2026-11-14"),
                                     ("일반", "2026-11-16", "2026-11-17")],
@@ -1073,6 +1116,25 @@ class LookupEachTest(unittest.TestCase):
             self.assertEqual(cr.attach_model_details("key", rows), 0)
         self.assertEqual(rows[0]["_special"], {"신생아": 5, "신혼": 5})
         self.assertEqual(rows[0]["_prices"], [])
+
+    def test_only_the_special_supply_kinds_asked_for_are_counted(self):
+        apt = {"data": [{"NWBB_HSHLDCO": 3, "NWWDS_HSHLDCO": 5, "LFE_FRST_HSHLDCO": 7, "MNYCH_HSHLDCO": 4,
+                         "OLD_PARNTS_SUPORT_HSHLDCO": 1, "YGMN_HSHLDCO": 0, "INSTT_RECOMEND_HSHLDCO": 9},
+                        {"NWBB_HSHLDCO": 2, "LFE_FRST_HSHLDCO": 1, "MNYCH_HSHLDCO": 2}]}
+        rent = {"data": [{"SPSPLY_NEW_MRRG_HSHLDCO": 60, "SPSPLY_YGMN_HSHLDCO": 40, "SPSPLY_AGED_HSHLDCO": 10}]}
+
+        def counted(row_type, body, *kinds):
+            rows = [{"_type": row_type, "HOUSE_MANAGE_NO": "1"}]
+            with mock.patch.object(cr, "http_get_json", return_value=body):
+                cr.attach_model_details("key", rows, *kinds)
+            return rows[0]["_special"]
+
+        # 종류를 주지 않으면 지금처럼 신생아·신혼만 셉니다. 다른 특공 물량이 있어도 끼어들지 않습니다.
+        self.assertEqual(counted("APT", apt), {"신생아": 5, "신혼": 5})
+        self.assertEqual(counted("공공지원 민간임대", rent), {"신혼": 60})
+        self.assertEqual(counted("APT", apt, ("생애최초", "다자녀", "노부모", "청년", "고령자")),
+                         {"생애최초": 8, "다자녀": 6, "노부모": 1, "청년": 0})
+        self.assertEqual(counted("공공지원 민간임대", rent, ("신생아", "청년", "고령자")), {"청년": 40, "고령자": 10})
 
     def test_leftover_units_get_prices_without_family_quotas(self):
         rows = [{"_type": "임의공급", "HOUSE_MANAGE_NO": "1"}, {"_type": "무순위·잔여", "HOUSE_MANAGE_NO": "2"}]
@@ -1364,6 +1426,7 @@ class MainTest(unittest.TestCase):
         self.seen_path = Path(tmp.name) / ".state" / "seen.json"
         self.down = set()  # 응답하지 않는 것으로 칠 출처입니다: "applyhome", "lh"
         # 응답은 하지만 비정상인 것으로 칠 조회입니다: "apt-empty", "model", "lh-empty", "lh-detail"
+        # "no-family"는 주택형 조회에서 신생아·신혼 물량만 0으로 돌려줍니다(생애최초·다자녀 물량은 그대로).
         self.broken = set()
         self.posts = []
         patchers = [
@@ -1392,9 +1455,12 @@ class MainTest(unittest.TestCase):
             if endpoint == "getAPTLttotPblancMdl":
                 if "model" in self.broken:
                     raise OSError("주택형 응답 없음")
+                family = 0 if "no-family" in self.broken else 1  # 신생아·신혼 물량이 없는 단지로 칠 때 0입니다.
                 return json.dumps({"data": [
-                    {"HOUSE_TY": "059.9800A", "LTTOT_TOP_AMOUNT": "98000", "SUPLY_AR": "81.0969", "NWBB_HSHLDCO": 1, "NWWDS_HSHLDCO": 2},
-                    {"HOUSE_TY": "084.9409A", "LTTOT_TOP_AMOUNT": "132000", "SUPLY_AR": "111.3570", "NWBB_HSHLDCO": 2, "NWWDS_HSHLDCO": 3},
+                    {"HOUSE_TY": "059.9800A", "LTTOT_TOP_AMOUNT": "98000", "SUPLY_AR": "81.0969",
+                     "NWBB_HSHLDCO": family, "NWWDS_HSHLDCO": 2 * family, "LFE_FRST_HSHLDCO": 4, "MNYCH_HSHLDCO": 6},
+                    {"HOUSE_TY": "084.9409A", "LTTOT_TOP_AMOUNT": "132000", "SUPLY_AR": "111.3570",
+                     "NWBB_HSHLDCO": 2 * family, "NWWDS_HSHLDCO": 3 * family, "LFE_FRST_HSHLDCO": 3, "MNYCH_HSHLDCO": 0},
                     {"HOUSE_TY": "084.9708B", "LTTOT_TOP_AMOUNT": "128500", "NWBB_HSHLDCO": 0, "NWWDS_HSHLDCO": 0},
                 ]})
             return json.dumps({"data": []})
@@ -1536,6 +1602,32 @@ class MainTest(unittest.TestCase):
 
         self.assertIn("LH", [row["_type"] for row in merge.call_args.args[0]])
         self.assertNotIn("화성동탄", self.posts[0][1]["text"])
+
+    def test_other_special_supply_kinds_do_not_put_a_notice_in_the_upcoming_section_by_default(self):
+        self.broken = {"no-family"}
+
+        text = self.run_main("--dry-run")
+
+        self.assertNotIn("👶", text)
+        self.assertEqual(text.splitlines()[1], "🆕 새 공고 3 · 📬 오늘 1 · ⏰ 마감 1")
+
+    def test_special_supply_kinds_asked_for_are_shown_and_pick_the_upcoming_section(self):
+        chosen = self.run_main("--dry-run", SPECIAL_KINDS="생애최초, 신혼부부,신생아")
+        self.assertEqual(chosen, FIRST_REPORT.replace("👶 신생아 3 · 신혼 5", "👶 신생아 3 · 신혼 5 · 생애최초 7").replace(
+            "👶 신생아·신혼 특공 접수 예정", "👶 신생아·신혼·생애최초 특공 접수 예정") + "\n")
+
+        self.broken = {"no-family"}
+        only = self.run_main("--dry-run", SPECIAL_KINDS="다자녀")
+        self.assertEqual(only, FIRST_REPORT.replace("👶 신생아 3 · 신혼 5", "👶 다자녀 6").replace(
+            "👶 신생아·신혼 특공 접수 예정", "👶 다자녀 특공 접수 예정") + "\n")
+
+    def test_unknown_special_supply_kind_becomes_a_warning(self):
+        out = self.run_main(SPECIAL_KINDS="신혼,장애인")
+
+        self.assert_warned(out, "SPECIAL_KINDS에서 알 수 없는 종류: 장애인 (쓸 수 있는 값: 신생아,신혼,생애최초,다자녀,노부모,청년,고령자)")
+        text = self.posts[0][1]["text"]
+        self.assertIn("   👶 신혼 5\n", text)
+        self.assertIn("<b>👶 신혼 특공 접수 예정 (14일 내)</b>", text)
 
     def test_second_rank_date_is_shown_only_when_asked(self):
         self.assertNotIn("2순위", self.run_main("--dry-run"))
