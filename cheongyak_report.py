@@ -1103,7 +1103,9 @@ def main():
         print(report)
         return
 
-    if not counts and cfg.get("SEND_WHEN_EMPTY", "true").lower() == "false":
+    # 경고가 있으면 소식이 없어도 보냅니다. 지역 이름을 잘못 써서 아무 공고도 안 잡히는 경우처럼,
+    # 조용한 이유가 경고에 있을 때 메시지가 아예 안 오면 알 길이 없습니다.
+    if not counts and not warnings and cfg.get("SEND_WHEN_EMPTY", "true").lower() == "false":
         print("새 소식 없음, 전송 생략 (SEND_WHEN_EMPTY=false)")
     else:
         send_telegram(token, chat_id, report)
