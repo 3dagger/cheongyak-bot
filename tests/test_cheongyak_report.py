@@ -654,6 +654,41 @@ class FormatTest(unittest.TestCase):
         self.assertEqual(cr.format_line(dict(row, TOT_SUPLY_HSHLDCO=0)), "▪️ <b>X</b>\n   서울 · SH")
 
 
+class ExcludeTypesTest(unittest.TestCase):
+    ROWS = {
+        "민영": {"_type": "APT", "HOUSE_SECD_NM": "APT", "HOUSE_DTL_SECD_NM": "민영"},
+        "신혼희망타운 국민": {"_type": "APT", "HOUSE_SECD_NM": "신혼희망타운", "HOUSE_DTL_SECD_NM": "국민"},
+        "무순위·잔여": {"_type": "무순위·잔여"},
+        "임의공급": {"_type": "임의공급"},
+        "공공지원민간임대": {"_type": "공공지원 민간임대", "HOUSE_DETAIL_SECD_NM": "공공지원민간임대"},
+        "LH 행복주택": {"_type": "LH", "HOUSE_DTL_SECD_NM": "LH 행복주택"},
+        "SH 분양": {"_type": "SH", "HOUSE_DTL_SECD_NM": "SH 분양"},
+    }
+
+    def excluded(self, setting):
+        words = cr.parse_exclude_types(setting)
+        return [label for label, row in self.ROWS.items() if cr.excluded_type(row, words)]
+
+    def test_rows_are_the_types_the_report_shows(self):
+        self.assertEqual([cr.house_type(row) for row in self.ROWS.values()], list(self.ROWS))
+
+    def test_word_found_in_the_shown_type_excludes_the_notice(self):
+        self.assertEqual(self.excluded("무순위,임의공급"), ["무순위·잔여", "임의공급"])
+        self.assertEqual(self.excluded("LH"), ["LH 행복주택"])
+        self.assertEqual(self.excluded("임대"), ["공공지원민간임대"])
+        self.assertEqual(self.excluded("국민"), ["신혼희망타운 국민"])
+
+    def test_spaces_and_letter_case_do_not_matter(self):
+        self.assertEqual(self.excluded(" 공공지원 민간임대 , lh행복 ,sh 분양"),
+                         ["공공지원민간임대", "LH 행복주택", "SH 분양"])
+
+    def test_empty_setting_excludes_nothing(self):
+        for setting in ("", " ", ",", " , "):
+            with self.subTest(setting=setting):
+                self.assertEqual(cr.parse_exclude_types(setting), [])
+                self.assertEqual(self.excluded(setting), [])
+
+
 class BuildReportTest(unittest.TestCase):
     @staticmethod
     def row(row_id, area, phases, **extra):
@@ -1404,6 +1439,31 @@ class MainTest(unittest.TestCase):
 
         self.assert_warned(out, "QUIET_HOURS를 읽을 수 없습니다: 밤 11시 (예: 23-7)")
         self.assertNotIn("disable_notification", self.posts[0][1])
+
+    def test_excluded_types_are_left_out_of_the_report_and_the_record(self):
+        out = self.run_main(EXCLUDE_TYPES="LH, sh")
+
+        self.assertEqual(self.posts[0][1]["text"], "🏠 <b>청약 데일리 리포트</b> · 11/13(금)\n🆕 새 공고 1 · 👶 특공 1" + RULE + RULE.join([
+            "<b>🆕 새로 올라온 공고 (어제~오늘)</b>\n\n" + APT_LINE,
+            "<b>👶 신생아·신혼 특공 접수 예정 (14일 내)</b>\n\n" + APT_REPEAT,
+        ]))
+        self.assertEqual(sorted(self.saved_seen()), ["APT:2026000101:2026000101"])
+        self.assertEqual(out, "2026-11-13 리포트 전송 완료 (공고 1건 조회)\n"
+                              "리포트 내용: 새 공고 1건 · 특공 예정 1건\n")
+
+    def test_excluding_one_type_keeps_the_others(self):
+        self.run_main(EXCLUDE_TYPES="민영")
+
+        text = self.posts[0][1]["text"]
+        self.assertNotIn("테스트자이", text)
+        self.assertIn("<b>🆕 새로 올라온 공고 (어제~오늘)</b>\n\n" + "\n\n".join([LH_LINE, SH_LINE]), text)
+
+    def test_types_are_excluded_after_lh_is_merged_into_applyhome(self):
+        with mock.patch.object(cr, "merge_lh_into_applyhome", wraps=cr.merge_lh_into_applyhome) as merge:
+            self.run_main(EXCLUDE_TYPES="LH")
+
+        self.assertIn("LH", [row["_type"] for row in merge.call_args.args[0]])
+        self.assertNotIn("화성동탄", self.posts[0][1]["text"])
 
     def test_second_run_of_the_day_is_skipped_only_when_asked(self):
         self.run_main(SKIP_IF_SENT_TODAY="true")

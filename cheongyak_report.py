@@ -138,7 +138,8 @@ def load_config():
             key, val = line.split("=", 1)
             cfg[key.strip()] = val.strip().strip('"').strip("'")
     for key in ("CHEONGYAK_SERVICE_KEY", "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID",
-                "AREA_FILTER", "SEND_WHEN_EMPTY", "SKIP_IF_SENT_TODAY", "QUIET_HOURS"):
+                "AREA_FILTER", "SEND_WHEN_EMPTY", "SKIP_IF_SENT_TODAY", "QUIET_HOURS",
+                "EXCLUDE_TYPES"):
         if os.environ.get(key):
             cfg[key] = os.environ[key]
     return cfg
@@ -739,6 +740,18 @@ def house_type(row):
     return field(row, "HOUSE_DTL_SECD_NM", "HOUSE_DETAIL_SECD_NM") or row["_type"]
 
 
+def parse_exclude_types(text):
+    """쉼표로 구분한 EXCLUDE_TYPES를 목록으로 읽습니다. 띄어쓰기와 대소문자는 구분하지 않습니다."""
+    words = ("".join(word.split()).upper() for word in text.split(","))
+    return [word for word in words if word]
+
+
+def excluded_type(row, words):
+    """리포트에 표시되는 주택 유형(민영, 무순위·잔여, LH 행복주택 등)에 words 중 하나가 들어 있는지 봅니다."""
+    label = "".join(house_type(row).split()).upper()
+    return any(word in label for word in words)
+
+
 def short_date(day, weekday=True):
     """YYYY-MM-DD를 '11/16(월)'처럼 월/일과 요일로 줄입니다. 날짜로 읽히지 않으면 연도만 뗍니다."""
     try:
@@ -1123,6 +1136,10 @@ def main():
     if failed:
         warnings.append("LH 접수 일정 조회 실패 {}건 (마감일만 표시)".format(failed))
     items = merge_lh_into_applyhome(items)
+    # LH 공고가 청약홈 공고에 합쳐지면 유형이 청약홈 쪽(국민 등)으로 나오므로, 합친 다음에 뺍니다.
+    exclude_types = parse_exclude_types(cfg.get("EXCLUDE_TYPES", ""))
+    if exclude_types:
+        items = [r for r in items if not excluded_type(r, exclude_types)]
 
     seen = load_seen()
     report, counts = build_report(items, today, warnings, seen)
