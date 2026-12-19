@@ -61,6 +61,12 @@ PHASES = [
 ]
 FALLBACK_PHASE = ("접수", ("RCEPT_BGNDE", "SUBSCRPT_RCEPT_BGNDE"),
                   ("RCEPT_ENDDE", "SUBSCRPT_RCEPT_ENDDE"))
+# 2순위 접수일입니다. SHOW_SECOND_RANK=true일 때 📅 줄에 보여 주기만 하고 PHASES에는 넣지 않습니다.
+# PHASES에 넣으면 섹션을 고르는 기준이 되어, 같은 단지가 오늘 접수·내일 마감에 하루씩 더 올라오고
+# 특공이 끝난 단지가 특공 예정에 남습니다.
+SECOND_RANK = ("2순위",
+               ("GNRL_RNK2_CRSPAREA_RCPTDE", "GNRL_RNK2_ETC_GG_RCPTDE", "GNRL_RNK2_ETC_AREA_RCPTDE"),
+               ("GNRL_RNK2_CRSPAREA_ENDDE", "GNRL_RNK2_ETC_GG_ENDDE", "GNRL_RNK2_ETC_AREA_ENDDE"))
 UPCOMING_DAYS = 14
 # 섹션 안에서 유형별로 묶는 순서입니다. APT 분양 → 무순위·임의공급(줍줍) → 나머지(LH·SH·민간임대 등).
 KIND_ORDER = {"APT": 0, "무순위·잔여": 1, "임의공급": 1}
@@ -139,7 +145,7 @@ def load_config():
             cfg[key.strip()] = val.strip().strip('"').strip("'")
     for key in ("CHEONGYAK_SERVICE_KEY", "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID",
                 "AREA_FILTER", "SEND_WHEN_EMPTY", "SKIP_IF_SENT_TODAY", "QUIET_HOURS",
-                "EXCLUDE_TYPES"):
+                "EXCLUDE_TYPES", "SHOW_SECOND_RANK"):
         if os.environ.get(key):
             cfg[key] = os.environ[key]
     return cfg
@@ -690,6 +696,27 @@ def phases(row):
     return [(label, begin, end)] if begin or end else []
 
 
+def second_rank(row):
+    """2순위 접수일을 (라벨, 시작일, 종료일)로 돌려줍니다. 없으면 None입니다.
+
+    일정을 LH에서 받은 공고(_phases)는 공급 대상별 일정이 LH 기준이라, 청약홈의 2순위 날짜를 섞지 않습니다.
+    """
+    if "_phases" in row:
+        return None
+    label, begin_keys, end_keys = SECOND_RANK
+    begins = [str(row[k]) for k in begin_keys if row.get(k)]
+    ends = [str(row[k]) for k in end_keys if row.get(k)]
+    return (label, min(begins), max(ends) if ends else min(begins)) if begins else None
+
+
+def attach_second_rank(rows):
+    """2순위 접수일이 있는 공고에 row["_second"]를 붙입니다. format_line이 📅 줄에 보여 줍니다."""
+    for row in rows:
+        second = second_rank(row)
+        if second:
+            row["_second"] = second
+
+
 def sort_key(row):
     """섹션 안 순서입니다. 유형(KIND_ORDER) → 지역 → 첫 접수일 순으로, 청약통장으로 넣는 APT가 먼저 나옵니다."""
     return (KIND_ORDER.get(row.get("_type"), len(set(KIND_ORDER.values()))),
@@ -809,18 +836,25 @@ def format_line(row, highlight=None, mark=None):
     mark(시작일, 종료일)가 돌려주는 글자(예: ' D-3')는 그 접수 단계 뒤에 붙입니다.
 
     폰에서 줄이 넘어가지 않도록 공고명 · 지역과 유형 · 📅 일정 · 💰 분양가 · 👶 특공을 줄마다 나눕니다.
-    일정이 여러 단계면 요일을 빼고 화살표로 잇습니다.
+    일정이 여러 단계면 요일을 빼고 화살표로 잇습니다. 2순위 접수일(row["_second"])이 붙어 있으면
+    접수 단계 뒤, 발표 앞에 보여 주기만 합니다.
     API에서 온 글자는 모두 이스케이프합니다. 지역·주택 유형·접수 단계명에 <나 &가 섞여 오면
     텔레그램이 메시지를 통째로 거절해 그날 리포트가 가지 않기 때문입니다.
     """
-    schedule = list(phases(row))
+    second = row.get("_second")
+    schedule = list(phases(row)) + ([second] if second else [])
     announced = field(row, "PRZWNER_PRESNATN_DE")
     if ISO_DATE_RE.fullmatch(announced):  # 당첨자 발표일이 같은 단지는 중복 청약이 제한되어, 함께 보이게 합니다.
         schedule.append(("발표", announced, announced))
     weekday = len(schedule) == 1
     steps = []
-    for label, begin, end in schedule:
-        text = html.escape(format_phase(label, begin, end, weekday)) + (mark(begin, end) if mark else "")
+    for step in schedule:
+        label, begin, end = step
+        text = html.escape(format_phase(label, begin, end, weekday))
+        if step is second:  # 이 섹션에 올라온 이유가 될 수 없으므로 굵게 하거나 남은 날을 붙이지 않습니다.
+            steps.append(text)
+            continue
+        text += mark(begin, end) if mark else ""
         steps.append("<b>{}</b>".format(text) if highlight and highlight(begin, end) else text)
 
     households = to_int(row.get("TOT_SUPLY_HSHLDCO"))
@@ -1143,6 +1177,8 @@ def main():
     # 그래서 LH 접수 일정은 뺄 공고인지 알기 전에 조회합니다.
     if exclude_types:
         items = [r for r in items if not excluded_type(r, exclude_types)]
+    if cfg.get("SHOW_SECOND_RANK", "").lower() == "true":
+        attach_second_rank(items)
 
     seen = load_seen()
     report, counts = build_report(items, today, warnings, seen)

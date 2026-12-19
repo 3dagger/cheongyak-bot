@@ -590,6 +590,55 @@ class FormatTest(unittest.TestCase):
         for missing in ("", "미정", "추후 공지"):
             self.assertEqual(cr.format_line(dict(row, PRZWNER_PRESNATN_DE=missing)), name + "   📅 특공 11/23(월)")
 
+    SECOND_RANK_ROW = {
+        "_type": "APT", "SUBSCRPT_AREA_CODE_NM": "서울", "HOUSE_NM": "X", "HOUSE_DTL_SECD_NM": "민영",
+        "SPSPLY_RCEPT_BGNDE": "2026-11-23", "SPSPLY_RCEPT_ENDDE": "2026-11-23",
+        "GNRL_RNK1_CRSPAREA_RCPTDE": "2026-11-24", "GNRL_RNK1_CRSPAREA_ENDDE": "2026-11-24",
+        "GNRL_RNK2_CRSPAREA_RCPTDE": "2026-11-25", "GNRL_RNK2_CRSPAREA_ENDDE": "2026-11-25",
+        "PRZWNER_PRESNATN_DE": "2026-12-02",
+    }
+
+    def with_second_rank(self, **changes):
+        row = dict(self.SECOND_RANK_ROW, **changes)
+        cr.attach_second_rank([row])
+        return row
+
+    def test_format_line_shows_an_attached_second_rank_date_between_the_phases_and_the_announcement(self):
+        head = "▪️ <b>X</b>\n   서울 · 민영\n"
+        self.assertEqual(cr.format_line(self.with_second_rank()),
+                         head + "   📅 특공 11/23 → 1순위 11/24 → 2순위 11/25 → 발표 12/2")
+        # 지역별로 나뉜 2순위는 1순위처럼 가장 이른 시작~가장 늦은 종료로 묶습니다.
+        split = self.with_second_rank(GNRL_RNK2_ETC_GG_RCPTDE="2026-11-26", GNRL_RNK2_ETC_GG_ENDDE="2026-11-26",
+                                      GNRL_RNK2_ETC_AREA_RCPTDE="2026-11-26")
+        self.assertEqual(cr.format_line(split),
+                         head + "   📅 특공 11/23 → 1순위 11/24 → 2순위 11/25~11/26 → 발표 12/2")
+        # 붙이지 않은 공고와 2순위 날짜가 없는 공고는 지금처럼 나옵니다.
+        plain = head + "   📅 특공 11/23 → 1순위 11/24 → 발표 12/2"
+        self.assertEqual(cr.format_line(self.SECOND_RANK_ROW), plain)
+        self.assertEqual(cr.format_line(self.with_second_rank(GNRL_RNK2_CRSPAREA_RCPTDE=None)), plain)
+
+    def test_second_rank_date_is_never_bold_or_marked(self):
+        def always(begin, end):
+            return True
+
+        def mark(begin, end):
+            return " D-1"
+
+        self.assertEqual(cr.format_line(self.with_second_rank(), always, mark).splitlines()[-1],
+                         "   📅 <b>특공 11/23 D-1</b> → <b>1순위 11/24 D-1</b> → 2순위 11/25 → <b>발표 12/2 D-1</b>")
+
+    def test_second_rank_date_is_not_mixed_into_a_schedule_from_lh(self):
+        merged = self.with_second_rank(_phases=[("특공", "2026-11-23", "2026-11-23"),
+                                                ("일반", "2026-11-24", "2026-11-25")])
+        self.assertNotIn("_second", merged)
+        self.assertEqual(cr.format_line(merged).splitlines()[-1], "   📅 특공 11/23 → 일반 11/24~11/25 → 발표 12/2")
+
+    def test_second_rank_date_does_not_count_as_a_phase(self):
+        row = self.with_second_rank()
+        self.assertEqual(row["_second"], ("2순위", "2026-11-25", "2026-11-25"))
+        self.assertEqual([label for label, _, _ in cr.phases(row)], ["특공", "1순위"])
+        self.assertEqual(cr.last_date(row), "2026-11-24")
+
     def test_format_line_marks_price_capped_notices(self):
         row = {"_type": "APT", "SUBSCRPT_AREA_CODE_NM": "서울", "HOUSE_NM": "X", "HOUSE_DTL_SECD_NM": "국민",
                "_phases": []}
@@ -816,6 +865,20 @@ class BuildReportTest(unittest.TestCase):
         self.assertEqual(report, "🏠 <b>청약 데일리 리포트</b> · 11/13(금)\n\n"
                                  "오늘은 새로운 공고·접수 소식이 없습니다.\n\n"
                                  "⚠️ LH 조회 실패: &lt;timeout&gt;")
+
+
+class SecondRankSectionTest(unittest.TestCase):
+    def test_second_rank_day_does_not_put_a_notice_in_any_section(self):
+        row = dict(FormatTest.SECOND_RANK_ROW, _id="APT:1:1", RCRIT_PBLANC_DE="2026-11-01")
+        cr.attach_second_rank([row])
+        for today in (date(2026, 11, 24), date(2026, 11, 25)):
+            with self.subTest(today=today):
+                text, counts = cr.build_report([dict(row)], today, seen={"APT:1:1": "2026-11-01"})
+                labels = [label for label, _ in counts]
+                # 11/24는 1순위 접수일이라 오늘 접수에만 나오고, 2순위(11/25) 때문에 내일 마감에 나오지는 않습니다.
+                self.assertEqual(labels, ["오늘 접수"] if today.day == 24 else [])
+                self.assertEqual("2순위 11/25" in text, today.day == 24)
+                self.assertNotIn("<b>2순위", text)
 
 
 class LogWarningsTest(unittest.TestCase):
@@ -1283,6 +1346,7 @@ class MainTest(unittest.TestCase):
         "RCRIT_PBLANC_DE": "2026-11-12", "TOT_SUPLY_HSHLDCO": 1024,
         "SPSPLY_RCEPT_BGNDE": "2026-11-20", "SPSPLY_RCEPT_ENDDE": "2026-11-20",
         "GNRL_RNK1_CRSPAREA_RCPTDE": "2026-11-23", "GNRL_RNK1_CRSPAREA_ENDDE": "2026-11-23",
+        "GNRL_RNK2_CRSPAREA_RCPTDE": "2026-11-24", "GNRL_RNK2_CRSPAREA_ENDDE": "2026-11-24",
         "PRZWNER_PRESNATN_DE": "20261202", "PARCPRC_ULS_AT": "Y", "PBLANC_URL": "https://www.applyhome.co.kr/x",
     }
     LH = {
@@ -1472,6 +1536,13 @@ class MainTest(unittest.TestCase):
 
         self.assertIn("LH", [row["_type"] for row in merge.call_args.args[0]])
         self.assertNotIn("화성동탄", self.posts[0][1]["text"])
+
+    def test_second_rank_date_is_shown_only_when_asked(self):
+        self.assertNotIn("2순위", self.run_main("--dry-run"))
+        self.assertNotIn("2순위", self.run_main("--dry-run", SHOW_SECOND_RANK="false"))
+
+        shown = self.run_main("--dry-run", SHOW_SECOND_RANK="true")
+        self.assertEqual(shown, FIRST_REPORT.replace("1순위 11/23 → 발표 12/2", "1순위 11/23 → 2순위 11/24 → 발표 12/2") + "\n")
 
     def test_second_run_of_the_day_is_skipped_only_when_asked(self):
         self.run_main(SKIP_IF_SENT_TODAY="true")
