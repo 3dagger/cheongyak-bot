@@ -433,15 +433,16 @@ def parse_special_kinds(text):
     """쉼표로 구분한 SPECIAL_KINDS를 (종류 목록, 알아보지 못한 항목 목록)으로 읽습니다.
 
     '신혼부부'·'노부모부양'처럼 써도 알아보고, 순서는 SPECIAL_KINDS에 맞춥니다.
+    '신생아·신혼'처럼 쉼표 없이 이어 써도 그 안의 종류를 모두 받습니다.
     비어 있거나 알아본 종류가 하나도 없으면 DEFAULT_SPECIAL_KINDS를 돌려줍니다.
     """
     chosen, unknown = set(), []
     for item in (part.strip() for part in text.split(",")):
         if not item:
             continue
-        kind = next((kind for kind in SPECIAL_KINDS if kind in item), None)
-        if kind:
-            chosen.add(kind)
+        found = [kind for kind in SPECIAL_KINDS if kind in item]
+        if found:
+            chosen.update(found)
         else:
             unknown.append(item)
     return tuple(kind for kind in SPECIAL_KINDS if kind in chosen) or DEFAULT_SPECIAL_KINDS, unknown

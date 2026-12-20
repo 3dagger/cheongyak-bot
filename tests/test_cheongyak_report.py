@@ -195,6 +195,12 @@ class ParseSpecialKindsTest(unittest.TestCase):
     def test_longer_names_and_repeats_are_understood(self):
         self.assertEqual(cr.parse_special_kinds("신혼부부,노부모부양,다자녀가구,신혼"), (("신혼", "다자녀", "노부모"), []))
 
+    def test_kinds_written_without_commas_are_all_understood(self):
+        # 섹션 제목에 나오는 표기(신생아·신혼·생애최초)를 그대로 옮겨 적는 경우입니다.
+        for text in ("신생아·신혼·생애최초", "신생아 신혼 생애최초", "생애최초/신혼/신생아"):
+            with self.subTest(text=text):
+                self.assertEqual(cr.parse_special_kinds(text), (("신생아", "신혼", "생애최초"), []))
+
     def test_unknown_names_are_reported(self):
         self.assertEqual(cr.parse_special_kinds("신혼,장애인,기관추천"), (("신혼",), ["장애인", "기관추천"]))
         # 알아본 종류가 하나도 없으면 기본값으로 돌아갑니다.
