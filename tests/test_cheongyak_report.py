@@ -585,6 +585,10 @@ class FormatTest(unittest.TestCase):
         self.assertEqual(cr.clean_title("인천 검단신도시 AB13블록 호반써밋Ⅲ"), "인천 검단신도시 AB13블록 호반써밋Ⅲ")
         self.assertEqual(cr.clean_title("리아츠 더 인천(24차)"), "리아츠 더 인천(24차)")
         self.assertEqual(cr.clean_title("화성동탄 행복주택"), "화성동탄 행복주택")
+        # 재공고·정정공고는 "공고"만이 아니라 통째로 지웁니다.
+        self.assertEqual(cr.clean_title("양주옥정 A-4 행복주택 입주자 모집 재공고"), "양주옥정 A-4 행복주택")
+        self.assertEqual(cr.clean_title("화성동탄 국민임대 입주자모집 정정공고"), "화성동탄 국민임대")
+        self.assertEqual(cr.clean_title("평택고덕 A-1블록 재공고문(2차)"), "평택고덕 A-1블록")
         self.assertEqual(cr.clean_title("[공고]"), "[공고]")
         long_name = "가" * 50
         self.assertEqual(cr.clean_title(long_name), "가" * (cr.TITLE_MAX - 1) + "…")
