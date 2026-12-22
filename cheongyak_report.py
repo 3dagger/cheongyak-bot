@@ -683,7 +683,7 @@ def parse_sh_board(page, board, label):
     matches = [m for m in (SH_ROW_RE.search(tr)
                            for tr in re.findall(r"<tr[^>]*>(.*?)</tr>", body, re.S)) if m]
     if not matches:
-        raise ValueError("{} 게시판에서 글을 찾지 못했습니다. 페이지 구조를 확인해 주세요.".format(label))
+        raise ValueError("게시판에서 글을 찾지 못했습니다. 페이지 구조를 확인해 주세요.")
     rows = []
     for match in matches:
         seq, raw_title, posted = match.groups()
@@ -704,13 +704,10 @@ def parse_sh_board(page, board, label):
     return rows
 
 
-def fetch_sh():
-    """SH 인터넷청약 공개 게시판(분양·임대) 첫 페이지를 읽습니다. 공식 API가 없어 HTML을 파싱합니다."""
-    items = []
-    for board, label in SH_BOARDS:
-        page = http_get(SH_BOARD_URL.format("list"), {"multi_itm_seq": board})
-        items.extend(parse_sh_board(page, board, label))
-    return items
+def fetch_sh(board, label):
+    """SH 인터넷청약 공개 게시판 하나의 첫 페이지를 읽습니다. 공식 API가 없어 HTML을 파싱합니다."""
+    page = http_get(SH_BOARD_URL.format("list"), {"multi_itm_seq": board})
+    return parse_sh_board(page, board, label)
 
 
 def load_seen():
@@ -1262,7 +1259,9 @@ def main():
         warnings.append("청약홈 APT 공고가 0건입니다. API 응답을 확인해 주세요.")
     items += collect_optional("LH", lambda: fetch_lh(service_key, today), warnings)
     if not area_filter or any("서울" in a for a in area_filter):
-        items += collect_optional("SH", fetch_sh, warnings)
+        # 게시판마다 따로 조회해, 분양 게시판이 실패해도 임대 공고는 나오게 합니다(반대도 같습니다).
+        for board, label in SH_BOARDS:
+            items += collect_optional(label, lambda: fetch_sh(board, label), warnings)
 
     if area_filter:
         items = [r for r in items if in_area(r, area_filter)]
