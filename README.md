@@ -211,6 +211,20 @@ GitHub 예약 실행은 제시간에 시작되지 않으니, 받고 싶은 시�
 
 토큰에는 만료일이 있으니 만료되기 전에 새로 만들어 바꿔 주세요. 토큰이 만료돼도 예약 실행이 예비로 돌기 때문에 리포트가 끊기지는 않고 늦게 올 뿐입니다.
 
+### 내 서버에서 돌리기 (선택)
+
+늘 켜 둔 서버나 PC가 있으면 GitHub Actions 없이 cron으로 돌려도 됩니다. 설치 1~3번까지 마치고 `--dry-run`이 되는지 확인한 뒤, 로그 폴더를 만들고 `crontab -e`에 한 줄을 넣습니다.
+
+```bash
+mkdir -p logs
+```
+
+```
+30 8 * * * cd /path/to/cheongyak-bot && python3 cheongyak_report.py >> logs/report.log 2>&1
+```
+
+cron의 시각은 서버 시간대를 따릅니다. 서버가 UTC면 한국 시간 08:30은 `30 23 * * *`입니다. 공고 기록은 레포 폴더의 `.state/`에 남으니 지우지 마세요. 포크한 레포의 Actions도 켜져 있으면 리포트가 두 번 오므로 한쪽은 꺼 둡니다.
+
 ## 동작 방식
 
 [cheongyak_report.py](cheongyak_report.py) 한 파일이 전부입니다.
