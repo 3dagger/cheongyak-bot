@@ -251,6 +251,7 @@ class LhToRowTest(unittest.TestCase):
         "PAN_NM": "화성동탄 행복주택",
         "AIS_TP_CD_NM": "행복주택",
         "PAN_NT_ST_DT": "2026.11.03",
+        "PAN_DT": "20261101",
         "CLSG_DT": "2026.11.20",
         "DTL_URL": "https://apply.lh.or.kr/notice",
         "UPP_AIS_TP_CD": "06",
@@ -263,6 +264,7 @@ class LhToRowTest(unittest.TestCase):
         self.assertEqual(row["SUBSCRPT_AREA_CODE_NM"], "경기")
         self.assertEqual(row["HOUSE_DTL_SECD_NM"], "LH 행복주택")
         self.assertEqual(row["RCRIT_PBLANC_DE"], "2026-11-03")
+        self.assertEqual(row["_lh_first_posted"], "2026-11-01")
         self.assertEqual(row["_phases"], [("마감", "", "2026-11-20")])
         self.assertEqual(row["_lh_keys"]["PAN_ID"], "2015122300012345")
         self.assertEqual(row["_lh_keys"]["UPP_AIS_TP_CD"], "06")
@@ -273,6 +275,70 @@ class LhToRowTest(unittest.TestCase):
         row = cr.lh_to_row(raw)
         self.assertEqual(row["_phases"], [])
         self.assertEqual(row["HOUSE_DTL_SECD_NM"], "LH")
+
+
+class DropReplacedLhTest(unittest.TestCase):
+    def lh(self, pan_id, name, posted, first="20261207", region="경기도", kind="행복주택"):
+        return cr.lh_to_row({"PAN_ID": pan_id, "PAN_NM": name, "PAN_NT_ST_DT": posted, "PAN_DT": first,
+                             "CNP_CD_NM": region, "AIS_TP_CD_NM": kind})
+
+    def kept(self, *rows):
+        return [r["_id"] for r in cr.drop_replaced_lh(list(rows))]
+
+    def test_only_the_correction_is_kept(self):
+        original = self.lh("21172", "20261207_부천시 행복주택 예비입주자 모집공고", "2026.12.07")
+        correction = self.lh("21191", "[정정공고]20261207_부천시 행복주택 예비입주자 모집공고", "2026.12.10")
+        self.assertEqual(self.kept(original, correction), ["LH:21191"])
+        self.assertEqual(self.kept(correction, original), ["LH:21191"])
+
+    def test_only_the_latest_of_several_corrections_is_kept(self):
+        rows = [self.lh("1", "화성동탄 행복주택", "2026.12.07"),
+                self.lh("2", "[정정공고]화성동탄 행복주택", "2026.12.10"),
+                self.lh("3", "[정정공고] 화성동탄  행복주택", "2026.12.15")]
+        self.assertEqual(self.kept(*rows), ["LH:3"])
+
+    def test_corrections_posted_the_same_day_keep_the_higher_notice_number(self):
+        rows = [self.lh("2", "[정정공고]화성동탄 행복주택", "2026.12.10"),
+                self.lh("3", "[정정공고]화성동탄 행복주택", "2026.12.10"),
+                self.lh("1", "화성동탄 행복주택", "2026.12.07")]
+        self.assertEqual(self.kept(*rows), ["LH:3"])
+
+    def test_same_name_announced_on_another_day_is_another_notice(self):
+        # 같은 단지를 몇 달 뒤 다시 모집하면 이름은 같고 최초 공고일이 다릅니다.
+        earlier = self.lh("20985", "[정정공고]정읍수성1 영구임대주택 모집공고", "2026.10.28", first="20260720")
+        later = self.lh("21170", "정읍수성1 영구임대주택 모집공고", "2026.12.18", first="20261218")
+        self.assertEqual(self.kept(earlier, later), ["LH:20985", "LH:21170"])
+
+    def test_same_name_without_a_correction_is_left_alone(self):
+        rows = [self.lh("1", "일반 매입임대주택 예비입주자 모집공고", "2026.12.07"),
+                self.lh("2", "일반 매입임대주택 예비입주자 모집공고", "2026.12.07")]
+        self.assertEqual(self.kept(*rows), ["LH:1", "LH:2"])
+
+    def test_an_original_posted_after_the_correction_is_left_alone(self):
+        rows = [self.lh("1", "[정정공고]화성동탄 행복주택", "2026.12.07"),
+                self.lh("2", "화성동탄 행복주택", "2026.12.10")]
+        self.assertEqual(self.kept(*rows), ["LH:1", "LH:2"])
+
+    def test_another_office_region_or_kind_is_another_notice(self):
+        correction = self.lh("9", "[정정공고][경기북부] 청년 매입임대주택 예비입주자 모집공고", "2026.12.10")
+        rows = [self.lh("1", "[경기북부] 청년 매입임대주택 예비입주자 모집공고", "2026.12.07"),
+                self.lh("2", "[경기남부] 청년 매입임대주택 예비입주자 모집공고", "2026.12.07"),
+                self.lh("3", "[경기북부] 청년 매입임대주택 예비입주자 모집공고", "2026.12.07", region="서울특별시"),
+                self.lh("4", "[경기북부] 청년 매입임대주택 예비입주자 모집공고", "2026.12.07", kind="매입임대"),
+                correction]
+        self.assertEqual(self.kept(*rows), ["LH:2", "LH:3", "LH:4", "LH:9"])
+
+    def test_without_the_first_announcement_day_nothing_is_dropped(self):
+        rows = [self.lh("1", "화성동탄 행복주택", "2026.12.07", first=""),
+                self.lh("2", "[정정공고]화성동탄 행복주택", "2026.12.10", first="")]
+        self.assertEqual(self.kept(*rows), ["LH:1", "LH:2"])
+
+    def test_other_sources_are_left_alone(self):
+        apt = {"_type": "APT", "_id": "APT:1", "HOUSE_NM": "화성동탄 행복주택"}
+        sh = {"_type": "SH", "_id": "SH:1:1", "HOUSE_NM": "[정정공고]화성동탄 행복주택"}
+        rows = [apt, self.lh("1", "화성동탄 행복주택", "2026.12.07"), sh,
+                self.lh("2", "[정정공고]화성동탄 행복주택", "2026.12.10")]
+        self.assertEqual(self.kept(*rows), ["APT:1", "SH:1:1", "LH:2"])
 
 
 class LhScheduleTest(unittest.TestCase):
@@ -1462,6 +1528,7 @@ class MainTest(unittest.TestCase):
         # 응답은 하지만 비정상인 것으로 칠 조회입니다: "apt-empty", "model", "lh-empty", "lh-detail"
         # "no-family"는 주택형 조회에서 신생아·신혼 물량만 0으로 돌려줍니다(생애최초·다자녀 물량은 그대로).
         self.broken = set()
+        self.lh_list = [self.LH]
         self.posts = []
         patchers = [
             mock.patch.object(cr, "ENV_PATH", Path(tmp.name) / ".env"),
@@ -1501,7 +1568,7 @@ class MainTest(unittest.TestCase):
         if url == cr.LH_LIST_URL:
             if "lh" in self.down:
                 raise OSError("timed out")
-            rows = [self.LH] if params["UPP_AIS_TP_CD"] == "06" and "lh-empty" not in self.broken else []
+            rows = self.lh_list if params["UPP_AIS_TP_CD"] == "06" and "lh-empty" not in self.broken else []
             return json.dumps([{"dsSch": [{}]}, {"dsList": rows}])
         if url == cr.LH_DETAIL_URL:
             if "lh-detail" in self.broken:
@@ -1749,6 +1816,23 @@ class MainTest(unittest.TestCase):
         text = self.posts[0][1]["text"]
         self.assertIn("화성동탄", text)
         self.assertNotIn("일반 11/13", text)
+
+    def test_lh_notice_replaced_by_a_correction_is_shown_and_looked_up_once(self):
+        original = dict(self.LH, PAN_DT="20261112")
+        correction = dict(original, PAN_ID="2015122300012399", PAN_NM="[정정공고]" + self.LH["PAN_NM"],
+                          PAN_NT_ST_DT="2026.11.13")
+        self.lh_list = [correction]
+        alone = self.run_main("--dry-run")
+        self.http_get.reset_mock()
+        self.lh_list = [original, correction]
+
+        self.assertEqual(self.run_main("--dry-run"), alone)
+        self.assertEqual(alone.count("화성동탄 행복주택"), FIRST_REPORT.count("화성동탄 행복주택"))
+        details = [call for call in self.http_get.call_args_list if call.args[0] == cr.LH_DETAIL_URL]
+        self.assertEqual(len(details), 1)
+        self.run_main()
+        self.assertIn("LH:2015122300012399", self.saved_seen())
+        self.assertNotIn("LH:2015122300012345", self.saved_seen())
 
     def test_lh_answering_with_no_notices_is_reported_as_a_failed_source(self):
         self.broken = {"lh-empty"}

@@ -90,6 +90,8 @@ LH_EXCLUDE_TYPES = ("가정어린이집",)  # 임대주택 분류에 섞여 오�
 LH_DAYS = 90  # LH 임대는 게시 후 40일 넘게 접수하는 공고가 있어 청약홈보다 길게 잡습니다.
 LH_DETAIL_URL = "https://apis.data.go.kr/B552555/lhLeaseNoticeDtlInfo1/getLeaseNoticeDtlInfo1"
 LH_DETAIL_KEYS = ("PAN_ID", "SPL_INF_TP_CD", "CCR_CNNT_SYS_DS_CD", "UPP_AIS_TP_CD", "AIS_TP_CD")
+# LH 는 정정공고의 이름 앞에 이 표시를 붙입니다.
+LH_CORRECTION_RE = re.compile(r"\[\s*정정\s*공고\s*\]")
 # 이름에 "특별"이 없지만 특별공급과 같은 날 접수하는 특별공급 대상입니다.
 LH_SPECIAL_TARGETS = ("기관추천", "협의양도인")
 LH_DATE_RE = re.compile(r"(\d{4})\.(\d{2})\.(\d{2})")
@@ -482,6 +484,8 @@ def lh_to_row(raw):
         "HOUSE_NM": field(raw, "PAN_NM"),
         "HOUSE_DTL_SECD_NM": "LH " + kind if kind else "LH",
         "RCRIT_PBLANC_DE": norm_date(field(raw, "PAN_NT_ST_DT", "PAN_DT")),
+        # 정정공고는 게시일(PAN_NT_ST_DT)만 새로 받고 최초 공고일(PAN_DT)은 원래 공고와 같습니다.
+        "_lh_first_posted": norm_date(field(raw, "PAN_DT")),
         "PBLANC_URL": field(raw, "DTL_URL"),
         "_phases": [("마감", "", closing)] if closing else [],
         "_lh_keys": {key: field(raw, key) for key in LH_DETAIL_KEYS},
@@ -584,8 +588,32 @@ def merge_lh_into_applyhome(items):
     return [r for r in items if not (r["_type"] == "LH" and field(r, "HOUSE_MANAGE_NO") in merged)]
 
 
+def drop_replaced_lh(items):
+    """정정공고가 올라온 LH 공고는 가장 늦게 게시된 정정공고 하나만 남깁니다.
+
+    LH는 정정공고를 새 공고번호로 올리고 원래 공고도 목록에 남깁니다. 그대로 두면 같은 공고가 두 줄로 나옵니다.
+    "[정정공고]"만 뺀 이름·최초 공고일·지역·유형이 모두 같으면 같은 공고로 봅니다.
+    그중 가장 늦은 것이 정정공고가 아니면 이름만 같은 다른 공고일 수 있어 모두 둡니다.
+    """
+    groups = {}
+    for row in items:
+        if row["_type"] != "LH" or not row.get("_lh_first_posted"):
+            continue
+        name = " ".join(LH_CORRECTION_RE.sub(" ", field(row, "HOUSE_NM")).split())
+        key = (name, row["_lh_first_posted"], field(row, "SUBSCRPT_AREA_CODE_NM"), field(row, "HOUSE_DTL_SECD_NM"))
+        groups.setdefault(key, []).append(row)
+    replaced = set()
+    for rows in groups.values():
+        latest = max(rows, key=lambda r: (field(r, "RCRIT_PBLANC_DE"), r["_id"]))
+        if len(rows) > 1 and LH_CORRECTION_RE.search(field(latest, "HOUSE_NM")):
+            replaced.update(r["_id"] for r in rows if r is not latest)
+    return [r for r in items if r["_id"] not in replaced]
+
+
 def fetch_lh(service_key, today):
     """LH청약플러스 분양·임대·주거복지 공고를 게시일 기준 최근 LH_DAYS일치 수집합니다.
+
+    정정공고가 대체한 공고는 뺍니다(drop_replaced_lh). 접수 일정 조회도 남은 공고만 합니다.
 
     문서상 조건은 PAN_NT_ST_DT·CLSG_DT지만 실제로는 무시되고 PAN_ST_DT·PAN_ED_DT(YYYYMMDD)가 적용됩니다.
     전 유형 합계가 0건이면 응답 형식이 바뀐 것으로 보고 예외를 던집니다.
@@ -607,7 +635,7 @@ def fetch_lh(service_key, today):
                 break
     if not items:
         raise ValueError("최근 {}일 공고가 0건입니다. 응답 형식을 확인해 주세요.".format(LH_DAYS))
-    return items
+    return drop_replaced_lh(items)
 
 
 def parse_sh_board(page, board, label):
