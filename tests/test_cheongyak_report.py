@@ -1555,7 +1555,7 @@ class MainTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.seen_path = Path(tmp.name) / ".state" / "seen.json"
-        self.down = set()  # 응답하지 않는 것으로 칠 출처입니다: "applyhome", "lh"
+        self.down = set()  # 응답하지 않는 것으로 칠 출처입니다: "applyhome", "lh", "sh-1"(분양), "sh-2"(임대)
         # 응답은 하지만 비정상인 것으로 칠 조회입니다: "apt-empty", "model", "lh-empty", "lh-detail"
         # "no-family"는 주택형 조회에서 신생아·신혼 물량만 0으로 돌려줍니다(생애최초·다자녀 물량은 그대로).
         self.broken = set()
@@ -1606,6 +1606,8 @@ class MainTest(unittest.TestCase):
                 raise OSError("상세 응답 없음")
             return json.dumps([{"dsSplScdl": self.LH_SCHEDULE}, {"dsEtcInfo": []}])
         if url == cr.SH_BOARD_URL.format("list"):
+            if "sh-" + params["multi_itm_seq"] in self.down:
+                raise OSError("게시판 응답 없음")
             title = "고덕강일 입주자 모집 공고" if params["multi_itm_seq"] == "1" else "임대료 납부 안내"
             return "<table><tbody>{}</tbody></table>".format(ParseShBoardTest.tr("301", title, "2026-11-12"))
         raise AssertionError("예상하지 못한 주소입니다: " + url)
@@ -1872,6 +1874,19 @@ class MainTest(unittest.TestCase):
 
         self.assert_warned(out, "LH 조회 실패: 최근 {}일 공고가 0건입니다. 응답 형식을 확인해 주세요.".format(cr.LH_DAYS))
         self.assertIn(APT_LINE, self.posts[0][1]["text"])
+
+    def test_one_failed_sh_board_does_not_hide_the_other(self):
+        self.down = {"sh-2"}
+        out = self.run_main()
+        self.assert_warned(out, "SH 임대 조회 실패: 게시판 응답 없음")
+        self.assertIn(SH_LINE, self.posts[0][1]["text"])
+
+    def test_each_failed_sh_board_is_named(self):
+        self.down = {"sh-1", "sh-2"}
+        text = self.run_main("--dry-run")
+        self.assertIn("\n⚠️ SH 분양 조회 실패: 게시판 응답 없음\n⚠️ SH 임대 조회 실패: 게시판 응답 없음", text)
+        self.assertNotIn("고덕강일", text)
+        self.assertIn(APT_LINE, text)
 
     def test_test_flag_sends_one_message_without_fetching_anything(self):
         out = self.run_main("--test")
