@@ -564,7 +564,17 @@ class FormatTest(unittest.TestCase):
         self.assertEqual(cr.clean_title("[토지임대부 사회주택] 옥류서원 입주자 모집 공고문"), "옥류서원")
         self.assertEqual(cr.clean_title("마산삼계2공임50년 예비입주자 모집공고문"),
                          cr.clean_title("마산삼계2공임50년 예비입주자 모집공고"))
-        self.assertEqual(cr.clean_title("의정부송산3단지 공임50년 예비입주자 표준모집공고문"), "의정부송산3단지 공임50년 예비")
+        # "예비입주자"는 통째로 남깁니다. "입주자"만 지우면 제목이 "… 예비"로 끝납니다.
+        self.assertEqual(cr.clean_title("마산삼계2공임50년 예비입주자 모집공고문"), "마산삼계2공임50년 예비입주자")
+        self.assertEqual(cr.clean_title("의정부송산3단지 공임50년 예비입주자 표준모집공고문"),
+                         "의정부송산3단지 공임50년 예비입주자")
+        self.assertEqual(cr.clean_title("[경기남부] 집주인 임대주택 예비입주자 모집공고"), "집주인 임대주택 예비입주자")
+        self.assertEqual(cr.clean_title("[경기북부] 2026년 기숙사형 청년주택 예비입주자 모집공고 (구리시, 남성전용)"),
+                         "2026년 기숙사형 청년주택 예비입주자")
+        self.assertEqual(cr.clean_title("[정정공고]2026 하남시 장기전세 예비입주자 모집공고"), "2026 하남시 장기전세 예비입주자")
+        self.assertEqual(cr.clean_title("행복주택 예비 입주자 모집 공고"), "행복주택 예비 입주자")
+        self.assertEqual(cr.clean_title("행복주택 추가 예비입주자 모집 재공고"), "행복주택 추가 예비입주자")
+        self.assertEqual(cr.clean_title("예비입주자 모집공고"), "예비입주자")
         self.assertEqual(cr.clean_title("해링턴 플레이스 문래"), "해링턴 플레이스 문래")
         # 블록 번호 괄호는 번호만 남기고(같은 이름의 다른 블록과 구분), 끝의 "공공분양주택"은 지웁니다.
         self.assertEqual(cr.clean_title("부천대장 하우스토리 디센트(부천대장지구 A2BL) 공공분양주택"),
