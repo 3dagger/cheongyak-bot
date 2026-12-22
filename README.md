@@ -177,6 +177,16 @@ gh workflow run daily-report.yml -R <본인 계정>/cheongyak-bot
 
 이후로는 매일 아침 자동으로 옵니다. 예약 시각은 03:17(KST)입니다. GitHub 예약 실행이 몇 시간씩 늦게 시작되어서, 아침에 받으려고 일찍 잡아 두었습니다. 그래도 대개 오전 8시~오후 1시 사이에 오고 더 늦는 날도 있습니다. 같은 시각에 받는 방법은 아래 "정해진 시각에 받기"에 있습니다.
 
+### 잠시 멈추기
+
+Actions 탭에서 daily-report를 고르고 오른쪽 위 `⋯` 메뉴의 Disable workflow를 누르거나, 아래 명령을 씁니다. 다시 받으려면 `disable`을 `enable`로 바꿔 실행합니다.
+
+```bash
+gh workflow disable daily-report.yml -R <본인 계정>/cheongyak-bot
+```
+
+실행 중일 때 끄면 그 실행이 끝나면서 워크플로를 다시 켜므로, 실행이 끝난 뒤에 끄세요. 오래 멈췄다가 켜면 공고 기록 캐시가 지워져 있을 수 있습니다(GitHub는 7일 동안 쓰지 않은 캐시를 지웁니다). 그때는 첫 실행처럼 공고일이 어제·오늘인 공고만 새 공고로 나옵니다.
+
 ## 설정
 
 로컬에서는 `.env`, Actions에서는 같은 이름의 레포 변수(Variables)로 바꿉니다.
