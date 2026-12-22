@@ -162,8 +162,10 @@ def load_config():
     for key in ("CHEONGYAK_SERVICE_KEY", "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID",
                 "AREA_FILTER", "SEND_WHEN_EMPTY", "SKIP_IF_SENT_TODAY", "QUIET_HOURS",
                 "EXCLUDE_TYPES", "SHOW_SECOND_RANK", "SPECIAL_KINDS"):
-        if os.environ.get(key):
-            cfg[key] = os.environ[key]
+        # Secrets나 변수 칸에 붙여 넣다 섞인 앞뒤 공백·줄바꿈은 뺍니다. 키나 토큰에 남으면 인증이 실패합니다.
+        value = os.environ.get(key, "").strip()
+        if value:
+            cfg[key] = value
     return cfg
 
 
