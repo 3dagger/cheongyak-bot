@@ -13,6 +13,7 @@
 
 import argparse
 import html
+import http.client
 import json
 import re
 import sys
@@ -106,6 +107,8 @@ SH_EXCLUDE = ("당첨", "결과", "명단", "발표", "동호", "서류")
 SH_BADGE_RE = re.compile(r"<span[^>]*class=\"[^\"]*icoNew[^\"]*\"[^>]*>.*?</span>", re.S)
 SH_ROW_RE = re.compile(r"getDetailView\('(\d+)'\).*?>(.*?)</a>.*?(\d{4}-\d{2}-\d{2})", re.S)
 
+# 공공데이터포털 오류 응답(cmmMsgHeader)의 항목입니다. 앞의 둘은 이유이고, 먼저 적힌 것을 씁니다.
+PORTAL_ERROR_KEYS = ("returnAuthMsg", "errMsg", "returnReasonCode")
 ISO_DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 KST = timezone(timedelta(hours=9))
 # QUIET_HOURS 설정의 "23-7"(시작 시-끝 시, 한국 시간) 형식입니다.
@@ -169,6 +172,24 @@ def load_config():
     return cfg
 
 
+def portal_error(text):
+    """공공데이터포털이 요청을 거절하며 보낸 이유를 "SERVICE_KEY_IS_NOT_REGISTERED_ERROR, 코드 30"처럼 돌려줍니다.
+
+    JSON을 요청해도 이 오류는 XML로 오기도 하고, JSON으로 와도 평소 응답과 모양이 다릅니다. 오류가 아니면 빈 문자열입니다.
+    """
+    if "cmmMsgHeader" not in text:
+        return ""
+    try:
+        header = json.loads(text)["OpenAPI_ServiceResponse"]["cmmMsgHeader"]
+        found = {key: str(header.get(key) or "") for key in PORTAL_ERROR_KEYS}
+    except (ValueError, KeyError, TypeError, AttributeError):
+        matches = {key: re.search("<{0}>(.*?)</{0}>".format(key), text, re.S) for key in PORTAL_ERROR_KEYS}
+        found = {key: html.unescape(match.group(1)).strip() if match else "" for key, match in matches.items()}
+    auth, message, code = (found[key] for key in PORTAL_ERROR_KEYS)
+    reason = auth or message or "이유 없음"
+    return "{}, 코드 {}".format(reason, code) if code else reason
+
+
 def http_get(url, params=None, retries=3):
     if params:
         url = url + "?" + urllib.parse.urlencode(params)
@@ -180,7 +201,14 @@ def http_get(url, params=None, retries=3):
                 return resp.read().decode("utf-8")
         except Exception as err:  # noqa: BLE001 - 재시도 후 마지막 에러를 올림
             if isinstance(err, urllib.error.HTTPError):
-                err.close()  # 4xx·5xx도 응답이라 연결을 쥐고 있습니다. 상태 코드와 메시지는 닫은 뒤에도 남습니다.
+                # 4xx·5xx도 응답이라 연결을 쥐고 있습니다. 상태 코드와 메시지는 닫은 뒤에도 남습니다.
+                with err:
+                    try:
+                        reason = portal_error(err.read().decode("utf-8", "replace"))
+                    except (OSError, http.client.HTTPException):
+                        reason = ""  # 본문을 읽다 끊겨도 원래 에러로 알립니다.
+                if reason:
+                    err.msg = "{} ({})".format(err.msg, reason)
             last_err = err
             if attempt < retries - 1:
                 time.sleep(2 * (attempt + 1))
@@ -188,7 +216,11 @@ def http_get(url, params=None, retries=3):
 
 
 def http_get_json(url, params=None, retries=3):
-    return json.loads(http_get(url, params, retries))
+    text = http_get(url, params, retries)
+    reason = portal_error(text)
+    if reason:
+        raise ValueError("공공데이터포털이 요청을 거절했습니다 ({})".format(reason))
+    return json.loads(text)
 
 
 def retry_after(body):

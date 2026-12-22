@@ -1149,6 +1149,56 @@ class HttpGetRetryTest(unittest.TestCase):
         sleep.assert_not_called()
 
 
+class BrokenBody(io.BytesIO):
+    def read(self, *args):
+        raise ConnectionResetError("끊김")
+
+
+class PortalErrorTest(unittest.TestCase):
+    XML = ("<OpenAPI_ServiceResponse><cmmMsgHeader><errMsg>SERVICE ERROR</errMsg>"
+           "<returnAuthMsg>SERVICE_KEY_IS_NOT_REGISTERED_ERROR</returnAuthMsg>"
+           "<returnReasonCode>30</returnReasonCode></cmmMsgHeader></OpenAPI_ServiceResponse>")
+    REASON = "SERVICE_KEY_IS_NOT_REGISTERED_ERROR, 코드 30"
+
+    def test_reads_the_reason_from_xml_and_json(self):
+        as_json = json.dumps({"OpenAPI_ServiceResponse": {"cmmMsgHeader": {
+            "errMsg": "SERVICE ERROR", "returnAuthMsg": "등록되지 않은 서비스키", "returnReasonCode": 30}}})
+        self.assertEqual(cr.portal_error(self.XML), self.REASON)
+        self.assertEqual(cr.portal_error(as_json), "등록되지 않은 서비스키, 코드 30")
+
+    def test_missing_parts_are_left_out(self):
+        self.assertEqual(cr.portal_error("<cmmMsgHeader><errMsg>A &amp; B</errMsg></cmmMsgHeader>"), "A & B")
+        self.assertEqual(cr.portal_error("<cmmMsgHeader></cmmMsgHeader>"), "이유 없음")
+
+    def test_other_answers_are_not_errors(self):
+        for text in ('{"data": []}', "<html>점검 중</html>", ""):
+            with self.subTest(text=text):
+                self.assertEqual(cr.portal_error(text), "")
+
+    def test_rejection_with_status_200_raises_with_the_reason(self):
+        with mock.patch.object(cr, "http_get", return_value=self.XML):
+            with self.assertRaises(ValueError) as ctx:
+                cr.http_get_json("https://example.invalid")
+        self.assertEqual(str(ctx.exception), "공공데이터포털이 요청을 거절했습니다 ({})".format(self.REASON))
+
+    def test_rejection_with_an_error_status_keeps_the_status_and_adds_the_reason(self):
+        body = io.BytesIO(self.XML.encode("utf-8"))
+        error = urllib.error.HTTPError("https://example.invalid", 403, "Forbidden", {}, body)
+        with mock.patch("urllib.request.urlopen", side_effect=error):
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                cr.http_get("https://example.invalid", retries=1)
+        self.assertEqual(str(ctx.exception), "HTTP Error 403: Forbidden ({})".format(self.REASON))
+        self.assertTrue(body.closed)
+
+    def test_connection_lost_while_reading_the_reason_keeps_the_original_error(self):
+        body = BrokenBody()
+        error = urllib.error.HTTPError("https://example.invalid", 500, "Server Error", {}, body)
+        with mock.patch("urllib.request.urlopen", side_effect=error):
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                cr.http_get("https://example.invalid", retries=1)
+        self.assertEqual(str(ctx.exception), "HTTP Error 500: Server Error")
+
+
 class FetchNoticesTest(unittest.TestCase):
     @staticmethod
     def notice(number, name, kind, posted):
