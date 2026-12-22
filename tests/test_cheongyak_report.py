@@ -1500,6 +1500,17 @@ class LoadConfigTest(unittest.TestCase):
         self.assertEqual(cfg, {"CHEONGYAK_SERVICE_KEY": "abc==", "TELEGRAM_CHAT_ID": "999",
                                "AREA_FILTER": "서울,경기"})
 
+    def test_whitespace_around_environment_values_is_dropped(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env = Path(tmp) / ".env"
+            env.write_text("AREA_FILTER=서울\n", encoding="utf-8")
+            with mock.patch.object(cr, "ENV_PATH", env), \
+                    mock.patch.dict(os.environ, {"CHEONGYAK_SERVICE_KEY": "abc==\n", "SHOW_SECOND_RANK": " true ",
+                                                 "AREA_FILTER": " \n"}, clear=True):
+                cfg = cr.load_config()
+        # 공백뿐인 값은 비어 있는 것과 같아서 .env 값을 덮어쓰지 않습니다.
+        self.assertEqual(cfg, {"CHEONGYAK_SERVICE_KEY": "abc==", "SHOW_SECOND_RANK": "true", "AREA_FILTER": "서울"})
+
 
 LH_NAME = '▪️ <b><a href="https://apply.lh.or.kr/notice">화성동탄 행복주택</a></b>'
 LH_LINE = LH_NAME + "\n   경기 · LH 행복주택\n   📅 일반 11/13(금)~11/14(토)"
