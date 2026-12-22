@@ -599,6 +599,20 @@ class FormatTest(unittest.TestCase):
         self.assertEqual(cr.clean_title("양주옥정 A-4 행복주택 입주자 모집 재공고"), "양주옥정 A-4 행복주택")
         self.assertEqual(cr.clean_title("화성동탄 국민임대 입주자모집 정정공고"), "화성동탄 국민임대")
         self.assertEqual(cr.clean_title("평택고덕 A-1블록 재공고문(2차)"), "평택고덕 A-1블록")
+        # 맨 앞에 붙은 8자리 날짜는 지웁니다. 대괄호 뒤에 와도 같습니다.
+        self.assertEqual(cr.clean_title("20261207_부천시 행복주택 예비입주자 모집공고"), "부천시 행복주택 예비입주자")
+        self.assertEqual(cr.clean_title("[정정공고]20261207_부천시 행복주택 예비입주자 모집공고"), "부천시 행복주택 예비입주자")
+        self.assertEqual(cr.clean_title("20261207-부천시 행복주택"), "부천시 행복주택")
+        self.assertEqual(cr.clean_title("20261207 부천시 행복주택"), "부천시 행복주택")
+        # 연도만 있거나, 날짜가 아닌 숫자거나, 맨 앞이 아니면 그대로 둡니다.
+        self.assertEqual(cr.clean_title("2026 하남시 장기전세 예비입주자 모집공고"), "2026 하남시 장기전세 예비입주자")
+        self.assertEqual(cr.clean_title("2026년 3차 청년 매입임대주택"), "2026년 3차 청년 매입임대주택")
+        self.assertEqual(cr.clean_title("20261307_부천시 행복주택"), "20261307_부천시 행복주택")
+        self.assertEqual(cr.clean_title("202612071_부천시 행복주택"), "202612071_부천시 행복주택")
+        self.assertEqual(cr.clean_title("20261207부천시 행복주택"), "20261207부천시 행복주택")
+        self.assertEqual(cr.clean_title("부천시 20261207_행복주택"), "부천시 20261207_행복주택")
+        # 날짜를 지우면 남는 것이 없을 때는 원래 이름을 씁니다.
+        self.assertEqual(cr.clean_title("20261207_"), "20261207_")
         self.assertEqual(cr.clean_title("[공고]"), "[공고]")
         long_name = "가" * 50
         self.assertEqual(cr.clean_title(long_name), "가" * (cr.TITLE_MAX - 1) + "…")
