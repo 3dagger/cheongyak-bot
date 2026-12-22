@@ -90,8 +90,8 @@ LH_EXCLUDE_TYPES = ("가정어린이집",)  # 임대주택 분류에 섞여 오�
 LH_DAYS = 90  # LH 임대는 게시 후 40일 넘게 접수하는 공고가 있어 청약홈보다 길게 잡습니다.
 LH_DETAIL_URL = "https://apis.data.go.kr/B552555/lhLeaseNoticeDtlInfo1/getLeaseNoticeDtlInfo1"
 LH_DETAIL_KEYS = ("PAN_ID", "SPL_INF_TP_CD", "CCR_CNNT_SYS_DS_CD", "UPP_AIS_TP_CD", "AIS_TP_CD")
-# LH 는 정정공고의 이름 앞에 이 표시를 붙입니다.
-LH_CORRECTION_RE = re.compile(r"\[\s*정정\s*공고\s*\]")
+# 정정공고는 이름 앞에 이 표시가 붙어 옵니다.
+CORRECTION_RE = re.compile(r"\[\s*정정\s*공고\s*\]")
 # 이름에 "특별"이 없지만 특별공급과 같은 날 접수하는 특별공급 대상입니다.
 LH_SPECIAL_TARGETS = ("기관추천", "협의양도인")
 LH_DATE_RE = re.compile(r"(\d{4})\.(\d{2})\.(\d{2})")
@@ -113,6 +113,8 @@ QUIET_HOURS_RE = re.compile(r"\s*(\d{1,2})\s*[-~]\s*(\d{1,2})\s*$")
 WEEKDAY_KO = ["월", "화", "수", "목", "금", "토", "일"]
 # 폰 화면에서 줄이 넘어가면 들여쓰기가 풀려 공고 경계가 안 보이므로, 공고명은 이 글자 수에서 자릅니다.
 TITLE_MAX = 40
+# 제목에서 [정정공고]를 지우는 대신 뒤에 붙이는 표시입니다. 정정공고는 새 공고로 다시 나오므로, 이미 본 공고와 구분합니다.
+CORRECTION_MARK = " (정정)"
 SUMMARY_LABELS = {"새 공고": "🆕 새 공고", "특공 예정": "👶 특공", "오늘 접수": "📬 오늘", "내일 마감": "⏰ 마감"}
 SECTION_RULE = "━━━━━━━━━━━━"
 # 공고명에서 지우는 군더더기입니다: [정정공고]·[선계약/후검증] 같은 대괄호, ('26.11.18.) 같은 날짜 괄호,
@@ -599,13 +601,13 @@ def drop_replaced_lh(items):
     for row in items:
         if row["_type"] != "LH" or not row.get("_lh_first_posted"):
             continue
-        name = " ".join(LH_CORRECTION_RE.sub(" ", field(row, "HOUSE_NM")).split())
+        name = " ".join(CORRECTION_RE.sub(" ", field(row, "HOUSE_NM")).split())
         key = (name, row["_lh_first_posted"], field(row, "SUBSCRPT_AREA_CODE_NM"), field(row, "HOUSE_DTL_SECD_NM"))
         groups.setdefault(key, []).append(row)
     replaced = set()
     for rows in groups.values():
         latest = max(rows, key=lambda r: (field(r, "RCRIT_PBLANC_DE"), r["_id"]))
-        if len(rows) > 1 and LH_CORRECTION_RE.search(field(latest, "HOUSE_NM")):
+        if len(rows) > 1 and CORRECTION_RE.search(field(latest, "HOUSE_NM")):
             replaced.update(r["_id"] for r in rows if r is not latest)
     return [r for r in items if r["_id"] not in replaced]
 
@@ -856,8 +858,8 @@ def format_phase(label, begin, end, weekday=True):
     return "{} {}~{}".format(label, short_date(begin, weekday), short_date(end, weekday))
 
 
-def clean_title(name):
-    """공고명에서 군더더기를 지우고 TITLE_MAX자에서 자릅니다. 다 지우면 원래 이름을 씁니다."""
+def clean_title(name, limit=TITLE_MAX):
+    """공고명에서 군더더기를 지우고 limit자에서 자릅니다. 다 지우면 원래 이름을 씁니다."""
     text = name
     for pattern in TITLE_NOISE_RES:
         text = pattern.sub(" ", text)
@@ -871,12 +873,17 @@ def clean_title(name):
             break
         text = trimmed
     text = text or name.strip()
-    return text if len(text) <= TITLE_MAX else text[:TITLE_MAX - 1].rstrip() + "…"
+    return text if len(text) <= limit else text[:limit - 1].rstrip() + "…"
 
 
 def notice_name(row):
-    """굵은 공고명입니다. 원문 주소가 있으면 공고명을 누르면 원문이 열립니다."""
-    name = html.escape(clean_title(field(row, "HOUSE_NM") or "이름미상"))
+    """굵은 공고명입니다. 원문 주소가 있으면 공고명을 누르면 원문이 열립니다.
+
+    정정공고는 뒤에 CORRECTION_MARK를 붙입니다. 표시까지 합쳐 TITLE_MAX자를 넘지 않게 이름을 그만큼 더 자릅니다.
+    """
+    raw = field(row, "HOUSE_NM") or "이름미상"
+    mark = CORRECTION_MARK if CORRECTION_RE.search(raw) else ""
+    name = html.escape(clean_title(raw, TITLE_MAX - len(mark)) + mark)
     url = field(row, "PBLANC_URL")
     if url:
         name = '<a href="{}">{}</a>'.format(html.escape(url, quote=True), name)

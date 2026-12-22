@@ -826,6 +826,37 @@ class FormatTest(unittest.TestCase):
         self.assertEqual(cr.format_repeat(dict(row, PBLANC_URL=""), on_monday),
                          "▪️ <b>A&amp;B 자이</b> — 특공&lt;청년&gt; 11/16(월)")
 
+    def test_notice_name_marks_a_correction_after_the_name(self):
+        row = {"_type": "LH", "HOUSE_NM": "[정정공고]20261207_부천시 행복주택 예비입주자 모집공고",
+               "PBLANC_URL": "https://apply.lh.or.kr/notice"}
+        self.assertEqual(cr.notice_name(row),
+                         '<b><a href="https://apply.lh.or.kr/notice">부천시 행복주택 예비입주자 (정정)</a></b>')
+        self.assertEqual(cr.notice_name(dict(row, PBLANC_URL="")), "<b>부천시 행복주택 예비입주자 (정정)</b>")
+        # 띄어 쓴 표기와 다른 출처의 공고도 같습니다.
+        self.assertEqual(cr.notice_name({"_type": "SH", "HOUSE_NM": "[ 정정 공고 ] 고덕강일 입주자 모집 공고"}),
+                         "<b>고덕강일 (정정)</b>")
+        # 정정공고가 아니면 붙이지 않습니다. 다른 대괄호나 "정정"이 든 이름도 마찬가지입니다.
+        self.assertEqual(cr.notice_name({"_type": "LH", "HOUSE_NM": "[경기북부] 청년 매입임대주택 예비입주자 모집공고"}),
+                         "<b>청년 매입임대주택 예비입주자</b>")
+        self.assertEqual(cr.notice_name({"_type": "LH", "HOUSE_NM": "화성동탄 국민임대 입주자모집 정정공고"}),
+                         "<b>화성동탄 국민임대</b>")
+
+    def test_notice_name_keeps_a_marked_title_within_the_limit(self):
+        row = {"_type": "LH", "HOUSE_NM": "[정정공고]" + "가" * 50}
+        text = cr.notice_name(row)[len("<b>"):-len("</b>")]
+        self.assertEqual(text, "가" * (cr.TITLE_MAX - len(" (정정)") - 1) + "… (정정)")
+        self.assertEqual(len(text), cr.TITLE_MAX)
+        # 표시를 붙여 딱 TITLE_MAX자가 되는 이름은 자르지 않습니다.
+        fits = "가" * (cr.TITLE_MAX - len(" (정정)"))
+        self.assertEqual(cr.notice_name({"_type": "LH", "HOUSE_NM": "[정정공고]" + fits}), "<b>" + fits + " (정정)</b>")
+
+    def test_format_line_and_repeat_show_the_correction_mark(self):
+        row = {"_type": "LH", "SUBSCRPT_AREA_CODE_NM": "경기", "HOUSE_NM": "[정정공고]화성동탄 행복주택",
+               "HOUSE_DTL_SECD_NM": "LH 행복주택", "_phases": [("접수", "2026-11-16", "2026-11-18")]}
+        self.assertEqual(cr.format_line(row).splitlines()[0], "▪️ <b>화성동탄 행복주택 (정정)</b>")
+        self.assertEqual(cr.format_repeat(row, lambda begin, end: True),
+                         "▪️ <b>화성동탄 행복주택 (정정)</b> — 접수 11/16(월)~11/18(수)")
+
     def test_format_line_with_missing_fields(self):
         self.assertEqual(cr.format_line({"_type": "SH", "_phases": []}), "▪️ <b>이름미상</b>\n   지역미상 · SH")
 
