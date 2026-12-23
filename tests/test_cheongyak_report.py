@@ -691,6 +691,38 @@ class FormatTest(unittest.TestCase):
         self.assertEqual(cr.clean_title("양주옥정 A-4 행복주택 입주자 모집 재공고"), "양주옥정 A-4 행복주택")
         self.assertEqual(cr.clean_title("화성동탄 국민임대 입주자모집 정정공고"), "화성동탄 국민임대")
         self.assertEqual(cr.clean_title("평택고덕 A-1블록 재공고문(2차)"), "평택고덕 A-1블록")
+        # 끝의 괄호가 공고일을 적은 것이면("공고"나 날짜가 들어 있으면) 괄호와 그 앞의 "모집"을 함께 지웁니다.
+        self.assertEqual(cr.clean_title("광주첨단 H-1BL 행복주택 예비입주자 모집(2026.12.15.공고)"),
+                         "광주첨단 H-1BL 행복주택 예비입주자")
+        self.assertEqual(cr.clean_title("나주용산1 영구임대주택 예비입주자 모집 (입주자모집공고일 : 2026.11.30.)"),
+                         "나주용산1 영구임대주택 예비입주자")
+        self.assertEqual(cr.clean_title("영광도동 국민임대주택 예비입주자 모집(2026.11.16. 공고)"), "영광도동 국민임대주택 예비입주자")
+        self.assertEqual(cr.clean_title("청주시 다자녀 매입임대주택 예비입주자 모집(261029공고)"), "청주시 다자녀 매입임대주택 예비입주자")
+        self.assertEqual(cr.clean_title("전주삼천6단지 50년공공임대주택 예비입주자 모집(정정공고)"),
+                         "전주삼천6단지 50년공공임대주택 예비입주자")
+        self.assertEqual(cr.clean_title("인천논현 LH16단지 (인천논현4 1블록) 창업지원주택 입주자 모집[인정업종 확대]"
+                                        "(입주자모집공고일 : 2026.11.19.)"), "인천논현 LH16단지 1블록 창업지원주택")
+        # 공고일이 아닌 괄호는 그대로 둡니다. 평형·공급 방식처럼 공고를 구분하는 말입니다.
+        self.assertEqual(cr.clean_title("구미도량2지구3단지 국민임대주택 예비입주자 모집(36,45형)"),
+                         "구미도량2지구3단지 국민임대주택 예비입주자 모집(36,45형)")
+        self.assertEqual(cr.clean_title("지웰 엘리움 양주 덕계역(2회차)"), "지웰 엘리움 양주 덕계역(2회차)")
+        self.assertEqual(cr.clean_title("고창 데시앙 2블록(공공분양)"), "고창 데시앙 2블록(공공분양)")
+        # "모집" 앞의 입주자·추가·최초·정례는 순서와 상관없이 함께 지웁니다.
+        self.assertEqual(cr.clean_title("양산사송 A-8BL 행복주택 입주자격완화 입주자 추가모집"), "양산사송 A-8BL 행복주택 입주자격완화")
+        self.assertEqual(cr.clean_title("정선사북 행복주택 입주자 추가모집"), cr.clean_title("정선사북 행복주택 추가 입주자모집"))
+        self.assertEqual(cr.clean_title("고흥도양 통합공공임대(고령자복지주택) 최초 입주자모집(2026.12.03.공고)"),
+                         "고흥도양 통합공공임대(고령자복지주택)")
+        self.assertEqual(cr.clean_title("부산모라 1블록 통합공공임대 입주자 최초모집('26.10.15 공고)"), "부산모라 1블록 통합공공임대")
+        self.assertEqual(cr.clean_title("부산광역시 국민임대주택 예비입주자 정례모집 공고(2026.11.16.)"),
+                         "부산광역시 국민임대주택 예비입주자")
+        self.assertEqual(cr.clean_title("담양삼만 통합공공임대(일자리연계형 지원주택) 입주자 추가 모집(2026.10.29. 공고)"),
+                         "담양삼만 통합공공임대(일자리연계형 지원주택)")
+        self.assertEqual(cr.clean_title("행복주택 예비입주자 추가모집"), "행복주택 예비입주자")
+        # 끝의 "공공분양주택" 뒤에 괄호가 있으면 괄호는 남기고 "공공분양주택"만 지웁니다.
+        self.assertEqual(cr.clean_title("시흥거모지구 A-10블록 공공분양주택(본청약)"), "시흥거모지구 A-10블록(본청약)")
+        self.assertEqual(cr.clean_title("고덕신도시 아테라 A-63블록 공공분양주택(3차)"), "고덕신도시 아테라 A-63블록(3차)")
+        self.assertEqual(cr.clean_title("원주무실 A-2블록 공공분양 잔여세대 추가 입주자모집 공고(순번추첨 동호지정 및 선착순)"),
+                         "원주무실 A-2블록 공공분양 잔여세대")
         # 맨 앞에 붙은 8자리 날짜는 지웁니다. 대괄호 뒤에 와도 같습니다.
         self.assertEqual(cr.clean_title("20261207_부천시 행복주택 예비입주자 모집공고"), "부천시 행복주택 예비입주자")
         self.assertEqual(cr.clean_title("[정정공고]20261207_부천시 행복주택 예비입주자 모집공고"), "부천시 행복주택 예비입주자")
