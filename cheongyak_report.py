@@ -434,13 +434,24 @@ def lh_rows(body):
     return []
 
 
+def join_regions(regions):
+    """시·도 짧은 이름 여럿을 REGION_NAMES 순서대로 "광주·전남"처럼 잇습니다."""
+    return "·".join(short for short, _ in REGION_NAMES if short in regions)
+
+
 def short_region(name):
-    """청약홈 표기(서울·경기·충북)에 맞춰 '서울특별시', '경기도', '충청북도' 같은 이름을 줄입니다."""
+    """청약홈 표기(서울·경기·충북)에 맞춰 '서울특별시', '경기도', '충청북도' 같은 이름을 줄입니다.
+
+    시·도 둘을 합친 '전남광주통합특별시'는 청약홈이 여전히 광주·전남으로 나눠 쓰므로 "광주·전남"으로 씁니다.
+    """
     for suffix in ("특별자치도", "특별자치시", "특별시", "광역시"):
         name = name.replace(suffix, "")
     for short, names in REGION_NAMES:
         if name in names:
             return short
+    merged = regions_in(name)
+    if len(merged) > 1:
+        return join_regions(merged)
     return name[:2] if len(name) == 3 and name.endswith("도") else name
 
 
@@ -532,7 +543,7 @@ def lh_region(name, title):
     named = regions_in(title) | ({region} & known)
     if more and (region not in known or len(named) < 2):
         return region + " 외"
-    return "·".join(short for short, _ in REGION_NAMES if short in named) or region
+    return join_regions(named) or region
 
 
 def lh_to_row(raw):
