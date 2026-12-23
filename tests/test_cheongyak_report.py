@@ -1058,6 +1058,37 @@ class BuildReportTest(unittest.TestCase):
             ["▪️ <b>경기 늦음</b>", "   경기 · APT", "   📅 특공 11/25 D-12 → 1순위 11/26"],
         ])
 
+    def test_family_section_leaves_out_a_notice_whose_special_supply_is_over(self):
+        seen = {"지남": "2026-11-01", "남음": "2026-11-01"}
+        over = self.row("지남", "경기", [("특공", "2026-11-12", "2026-11-12"), ("1순위", "2026-11-13", "2026-11-13")],
+                        _special={"신혼": 3})
+        left = self.row("남음", "경기", [("특공", "2026-11-16", "2026-11-16"), ("1순위", "2026-11-17", "2026-11-17")],
+                        _special={"신혼": 3})
+        report, counts = cr.build_report([over, left], TODAY, seen=seen)
+        upcoming, due = self.sections(report)[:2]
+        self.assertEqual(counts, [("특공 예정", 1), ("오늘 접수", 1)])
+        self.assertIn("<b>남음</b>", upcoming)
+        self.assertNotIn("지남", upcoming)
+        # 특공이 끝난 단지는 1순위 접수일에 오늘 접수 섹션에서 자세히 나옵니다.
+        self.assertEqual(due.split("\n\n")[1], "▪️ <b>지남</b>\n   경기 · APT\n"
+                                              "   📅 특공 11/12 → <b>1순위 11/13</b>\n   👶 신혼 3")
+        # 특공이 끝난 단지만 있으면 섹션이 생기지 않습니다.
+        self.assertEqual(cr.build_report([over], TODAY, seen=seen)[1], [("오늘 접수", 1)])
+
+    def test_family_section_counts_any_phase_when_a_notice_has_no_special_supply_phase(self):
+        # LH 임대처럼 특공 단계가 따로 없는 공고는 전과 같이 어느 단계든 곧 시작하면 올립니다.
+        single = self.row("임대", "서울", [("접수", "2026-11-20", "2026-11-24")], _special={"신혼": None})
+        early = self.row("당첨자 먼저", "서울", [("사전청약당첨자", "2026-11-10", "2026-11-11"),
+                                             ("특공", "2026-11-30", "2026-11-30"), ("일반", "2026-12-01", "2026-12-01")],
+                         _special={"신생아": 2})
+        late = self.row("특공 멀음", "서울", [("사전청약당첨자", "2026-11-16", "2026-11-16"),
+                                           ("특공", "2026-11-30", "2026-11-30")], _special={"신생아": 2})
+        rows = [single, early, late]
+        _, counts = cr.build_report(rows, TODAY, seen={r["_id"]: "2026-11-01" for r in rows})
+        self.assertEqual(counts, [("특공 예정", 1)])
+        report, _ = cr.build_report([single], TODAY, seen={"임대": "2026-11-01"})
+        self.assertIn("<b>임대</b>", self.sections(report)[0])
+
     def test_days_left(self):
         self.assertEqual(cr.days_left("2026-11-13", TODAY), "D-day")
         self.assertEqual(cr.days_left("2026-11-16", TODAY), "D-3")
