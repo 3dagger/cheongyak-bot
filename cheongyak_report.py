@@ -96,6 +96,8 @@ CORRECTION_RE = re.compile(r"\[\s*정정\s*공고\s*\]")
 # 이름에 "특별"이 없지만 특별공급과 같은 날 접수하는 특별공급 대상입니다.
 LH_SPECIAL_TARGETS = ("기관추천", "협의양도인")
 LH_DATE_RE = re.compile(r"(\d{4})\.(\d{2})\.(\d{2})")
+# 여러 시·도에 걸친 공고는 지역이 "대구광역시 외"처럼 첫 지역에 "외"를 붙여 옵니다.
+LH_AND_MORE_RE = re.compile(r"\s*외$")
 # LH 공공분양은 청약홈에도 올라오며, 공고 본문의 주택관리번호로 같은 공고인지 알 수 있습니다.
 LH_HOUSE_NO_RE = re.compile(r"주택관리번호[^0-9]{0,10}(\d{10})")
 # 본문에 주택관리번호가 없는 LH 공고는 청약홈 공고 중 사업주체에 이 말이 들어간 것과 대조합니다.
@@ -513,15 +515,30 @@ def in_area(row, area_filter):
     return not mentioned or any(a in m or m in a for a in area_filter for m in mentioned)
 
 
+def lh_region(name, title):
+    """LH 목록의 지역(CNP_CD_NM)을 리포트에 쓸 짧은 이름으로 바꿉니다. 지역이 뚜렷하지 않으면 제목에 나온 시·도로 채웁니다.
+
+    "전국": LH는 지역이 분명한 공고에도 '전국'을 답니다. 제목에 시·도가 있으면 그것을 지역으로 씁니다.
+    제목의 [서울지역본부] 같은 대괄호는 리포트에서 지우므로, 그대로 두면 어느 지역 공고인지 알 수 없습니다.
+
+    "대구광역시 외": 첫 지역만 알려 줍니다. 제목에 다른 시·도가 있으면 "대구·경북"처럼 함께 씁니다.
+    "대구 외"로 두면 경북만 받는 사람에게 '대구경북지역' 공고가 가지 않습니다. 제목에 다른 시·도가 없으면 "대구 외"로 둡니다.
+    """
+    more = LH_AND_MORE_RE.search(name)
+    region = short_region(name[:more.start()] if more else name)
+    if region != "전국" and not more:
+        return region
+    known = {short for short, _ in REGION_NAMES}
+    named = regions_in(title) | ({region} & known)
+    if more and (region not in known or len(named) < 2):
+        return region + " 외"
+    return "·".join(short for short, _ in REGION_NAMES if short in named) or region
+
+
 def lh_to_row(raw):
     kind = field(raw, "AIS_TP_CD_NM", "UPP_AIS_TP_NM")
     closing = norm_date(field(raw, "CLSG_DT"))
-    region = short_region(field(raw, "CNP_CD_NM"))
-    if region == "전국":
-        # LH는 지역이 분명한 공고에도 '전국'을 답니다. 제목에 시·도가 있으면 그것을 지역으로 씁니다.
-        # 제목의 [서울지역본부] 같은 대괄호는 리포트에서 지우므로, 그대로 두면 어느 지역 공고인지 알 수 없습니다.
-        found = regions_in(field(raw, "PAN_NM"))
-        region = "·".join(short for short, _ in REGION_NAMES if short in found) or region
+    region = lh_region(field(raw, "CNP_CD_NM"), field(raw, "PAN_NM"))
     return {
         "_type": "LH",
         "_id": "LH:" + field(raw, "PAN_ID"),

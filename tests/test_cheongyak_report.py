@@ -296,6 +296,32 @@ class LhToRowTest(unittest.TestCase):
         self.assertTrue(cr.in_area(plain, ["부산"]))
         self.assertEqual(cr.format_line(seoul).splitlines()[1], "   서울 · LH 행복주택")
 
+    def test_region_ending_in_oe_adds_the_other_regions_from_the_title(self):
+        def region(area, title):
+            return cr.lh_to_row(dict(self.RAW, CNP_CD_NM=area, PAN_NM=title))["SUBSCRPT_AREA_CODE_NM"]
+
+        self.assertEqual(region("대구광역시 외", "2026년 2차 대구경북지역 든든전세주택 입주자 모집공고"), "대구·경북")
+        self.assertEqual(region("대전광역시 외", "[대전충남] 2026년 12월 청년 매입임대주택 예비입주자 모집공고"), "대전·충남")
+        # 제목에 첫 지역이 없어도 첫 지역은 남깁니다.
+        self.assertEqual(region("대구광역시 외", "경북 경산 국민임대주택 입주자 모집"), "대구·경북")
+        # 제목에 다른 시·도가 없으면 어디인지 모르므로 "외"를 그대로 둡니다.
+        self.assertEqual(region("인천광역시 외", "[인천지역본부] 일반 매입임대주택 입주자 모집 공고(인천,부천)"), "인천 외")
+        self.assertEqual(region("대구광역시 외", "대구신서13,14, 경산삼주봉황1,2 국민임대주택"), "대구 외")
+        # 알아보지 못한 지역 이름은 제목의 시·도와 섞지 않습니다.
+        self.assertEqual(region("어디광역시 외", "[대전충남] 청년 매입임대주택"), "어디 외")
+        # "외"가 없으면 제목을 보지 않습니다.
+        self.assertEqual(region("대구광역시", "2026년 2차 대구경북지역 든든전세주택"), "대구")
+
+    def test_region_ending_in_oe_follows_the_area_filter_for_every_region_it_names(self):
+        both = cr.lh_to_row(dict(self.RAW, CNP_CD_NM="대구광역시 외", PAN_NM="2026년 2차 대구경북지역 든든전세주택"))
+        first_only = cr.lh_to_row(dict(self.RAW, CNP_CD_NM="인천광역시 외", PAN_NM="일반 매입임대주택(인천,부천)"))
+        self.assertTrue(cr.in_area(both, ["경북"]))
+        self.assertTrue(cr.in_area(both, ["대구"]))
+        self.assertFalse(cr.in_area(both, ["서울"]))
+        self.assertTrue(cr.in_area(first_only, ["인천"]))
+        self.assertFalse(cr.in_area(first_only, ["경기"]))
+        self.assertEqual(cr.format_line(both).splitlines()[1], "   대구·경북 · LH 행복주택")
+
     def test_without_closing_date_or_kind(self):
         raw = {k: v for k, v in self.RAW.items() if k not in ("CLSG_DT", "AIS_TP_CD_NM")}
         row = cr.lh_to_row(raw)
