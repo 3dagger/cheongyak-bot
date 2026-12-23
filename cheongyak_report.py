@@ -60,8 +60,9 @@ MODEL_ENDPOINTS = {
 SPECIAL_KINDS = ("신생아", "신혼", "생애최초", "다자녀", "노부모", "청년", "고령자")
 DEFAULT_SPECIAL_KINDS = ("신생아", "신혼")
 # 접수 단계별 (라벨, 시작일 필드, 종료일 필드). 지역별로 나뉜 1순위는 가장 이른 시작~가장 늦은 종료로 묶습니다.
+SPECIAL_PHASE = "특공"  # 특별공급 접수 단계의 라벨입니다. 특공 예정 섹션은 이 단계를 기준으로 고릅니다.
 PHASES = [
-    ("특공", ("SPSPLY_RCEPT_BGNDE",), ("SPSPLY_RCEPT_ENDDE",)),
+    (SPECIAL_PHASE, ("SPSPLY_RCEPT_BGNDE",), ("SPSPLY_RCEPT_ENDDE",)),
     ("1순위",
      ("GNRL_RNK1_CRSPAREA_RCPTDE", "GNRL_RNK1_ETC_GG_RCPTDE", "GNRL_RNK1_ETC_AREA_RCPTDE"),
      ("GNRL_RNK1_CRSPAREA_ENDDE", "GNRL_RNK1_ETC_GG_ENDDE", "GNRL_RNK1_ETC_AREA_ENDDE")),
@@ -70,8 +71,7 @@ PHASES = [
 FALLBACK_PHASE = ("접수", ("RCEPT_BGNDE", "SUBSCRPT_RCEPT_BGNDE"),
                   ("RCEPT_ENDDE", "SUBSCRPT_RCEPT_ENDDE"))
 # 2순위 접수일입니다. SHOW_SECOND_RANK=true일 때 📅 줄에 보여 주기만 하고 PHASES에는 넣지 않습니다.
-# PHASES에 넣으면 섹션을 고르는 기준이 되어, 같은 단지가 오늘 접수·내일 마감에 하루씩 더 올라오고
-# 특공이 끝난 단지가 특공 예정에 남습니다.
+# PHASES에 넣으면 섹션을 고르는 기준이 되어, 같은 단지가 오늘 접수·내일 마감에 하루씩 더 올라옵니다.
 SECOND_RANK = ("2순위",
                ("GNRL_RNK2_CRSPAREA_RCPTDE", "GNRL_RNK2_ETC_GG_RCPTDE", "GNRL_RNK2_ETC_AREA_RCPTDE"),
                ("GNRL_RNK2_CRSPAREA_ENDDE", "GNRL_RNK2_ETC_GG_ENDDE", "GNRL_RNK2_ETC_AREA_ENDDE"))
@@ -540,7 +540,7 @@ def lh_to_row(raw):
 def lh_phase_label(target):
     """LH 공급일정의 공급 대상명을 청약홈과 같은 단계 라벨로 묶습니다."""
     if "특별" in target or target in LH_SPECIAL_TARGETS:
-        return "특공"
+        return SPECIAL_PHASE
     if target.startswith("일반공급") or "우선공급" in target:
         return "일반"
     return target or "접수"
@@ -1026,8 +1026,18 @@ def build_report(items, today, warnings=(), seen=None, kinds=DEFAULT_SPECIAL_KIN
     def having(when, rows=items):
         return [r for r in rows if any(when(begin, end) for _, begin, end in phases(r))]
 
+    def special_starts_soon(row):
+        """특공 예정 섹션에 올릴 공고인지 봅니다.
+
+        특공 단계가 따로 있는 공고는 특공이 곧 시작할 때만 올립니다. 특공이 끝나고 1순위만 남은 단지는 올리지 않습니다.
+        특공 단계가 따로 없는 공고(한 번에 접수하는 임대 등)는 어느 단계든 곧 시작하면 올립니다.
+        """
+        special = [(begin, end) for label, begin, end in phases(row) if label == SPECIAL_PHASE]
+        spans = special or [(begin, end) for _, begin, end in phases(row)]
+        return any(starts_soon(begin, end) for begin, end in spans)
+
     new_notices = [r for r in items if is_new(r, today, seen)]
-    family = having(starts_soon, [r for r in items if has_family_quota(r)])
+    family = [r for r in items if has_family_quota(r) and special_starts_soon(r)]
 
     header = "🏠 <b>청약 데일리 리포트</b> · {}".format(short_date(today_s))
     sections, counts, shown = [], [], set()
