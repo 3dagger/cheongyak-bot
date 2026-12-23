@@ -270,6 +270,32 @@ class LhToRowTest(unittest.TestCase):
         self.assertEqual(row["_lh_keys"]["UPP_AIS_TP_CD"], "06")
         self.assertEqual(row["_lh_keys"]["SPL_INF_TP_CD"], "")
 
+    def test_nationwide_notice_takes_the_region_from_its_title(self):
+        def region(title, area="전국"):
+            return cr.lh_to_row(dict(self.RAW, CNP_CD_NM=area, PAN_NM=title))["SUBSCRPT_AREA_CODE_NM"]
+
+        self.assertEqual(region("[서울지역본부] 고령자 매입임대주택 예비입주자 모집공고"), "서울")
+        self.assertEqual(region("장애인 자립특화형 주택 여기가 입주자 모집공고(경기도 김포시)"), "경기")
+        self.assertEqual(region("경남 거창군 신원면 다자녀 매입임대주택 예비입주자 모집공고"), "경남")
+        # 시·도가 둘이면 REGION_NAMES 순서로 잇습니다.
+        self.assertEqual(region("[광주전남지역본부] 고령자 매입임대주택 예비입주자 모집"), "광주·전남")
+        # 제목에 시·도가 없으면 정말 전국 공고로 봅니다.
+        self.assertEqual(region("청년 매입임대주택 예비입주자 모집공고"), "전국")
+        # 지역이 이미 있으면 제목을 보지 않습니다.
+        self.assertEqual(region("[서울지역본부] 고령자 매입임대주택", area="경기도"), "경기")
+
+    def test_nationwide_notice_with_a_region_in_its_title_follows_the_area_filter(self):
+        seoul = cr.lh_to_row(dict(self.RAW, CNP_CD_NM="전국", PAN_NM="[서울지역본부] 일반 매입임대주택"))
+        both = cr.lh_to_row(dict(self.RAW, CNP_CD_NM="전국", PAN_NM="[광주전남지역본부] 고령자 매입임대주택"))
+        plain = cr.lh_to_row(dict(self.RAW, CNP_CD_NM="전국", PAN_NM="청년 매입임대주택"))
+        self.assertTrue(cr.in_area(seoul, ["서울", "경기"]))
+        self.assertFalse(cr.in_area(seoul, ["부산"]))
+        self.assertTrue(cr.in_area(both, ["전남"]))
+        self.assertTrue(cr.in_area(both, ["광주"]))
+        self.assertFalse(cr.in_area(both, ["서울"]))
+        self.assertTrue(cr.in_area(plain, ["부산"]))
+        self.assertEqual(cr.format_line(seoul).splitlines()[1], "   서울 · LH 행복주택")
+
     def test_without_closing_date_or_kind(self):
         raw = {k: v for k, v in self.RAW.items() if k not in ("CLSG_DT", "AIS_TP_CD_NM")}
         row = cr.lh_to_row(raw)

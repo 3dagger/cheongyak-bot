@@ -513,10 +513,16 @@ def in_area(row, area_filter):
 def lh_to_row(raw):
     kind = field(raw, "AIS_TP_CD_NM", "UPP_AIS_TP_NM")
     closing = norm_date(field(raw, "CLSG_DT"))
+    region = short_region(field(raw, "CNP_CD_NM"))
+    if region == "전국":
+        # LH는 지역이 분명한 공고에도 '전국'을 답니다. 제목에 시·도가 있으면 그것을 지역으로 씁니다.
+        # 제목의 [서울지역본부] 같은 대괄호는 리포트에서 지우므로, 그대로 두면 어느 지역 공고인지 알 수 없습니다.
+        found = regions_in(field(raw, "PAN_NM"))
+        region = "·".join(short for short, _ in REGION_NAMES if short in found) or region
     return {
         "_type": "LH",
         "_id": "LH:" + field(raw, "PAN_ID"),
-        "SUBSCRPT_AREA_CODE_NM": short_region(field(raw, "CNP_CD_NM")),
+        "SUBSCRPT_AREA_CODE_NM": region,
         "HOUSE_NM": field(raw, "PAN_NM"),
         "HOUSE_DTL_SECD_NM": "LH " + kind if kind else "LH",
         "RCRIT_PBLANC_DE": norm_date(field(raw, "PAN_NT_ST_DT", "PAN_DT")),
