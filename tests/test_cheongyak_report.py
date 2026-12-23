@@ -116,6 +116,12 @@ class RegionTest(unittest.TestCase):
         self.assertEqual(cr.short_region("경기도"), "경기")
         self.assertEqual(cr.short_region("서울"), "서울")
 
+    def test_short_region_splits_a_merged_city_into_its_regions(self):
+        # 청약홈은 통합특별시 공고의 지역을 여전히 광주·전남으로 나눠 씁니다. REGION_NAMES 순서로 잇습니다.
+        self.assertEqual(cr.short_region("전남광주통합특별시"), "광주·전남")
+        # 시·도 이름이 하나만 든 모르는 이름은 그대로 둡니다.
+        self.assertEqual(cr.short_region("서울통합특별시"), "서울통합")
+
     def test_short_region_shortens_four_letter_provinces(self):
         self.assertEqual(cr.short_region("충청북도"), "충북")
         self.assertEqual(cr.short_region("충청남도"), "충남")
@@ -321,6 +327,14 @@ class LhToRowTest(unittest.TestCase):
         self.assertTrue(cr.in_area(first_only, ["인천"]))
         self.assertFalse(cr.in_area(first_only, ["경기"]))
         self.assertEqual(cr.format_line(both).splitlines()[1], "   대구·경북 · LH 행복주택")
+
+    def test_merged_city_is_shown_as_its_regions_and_passes_the_filter_for_each(self):
+        row = cr.lh_to_row(dict(self.RAW, CNP_CD_NM="전남광주통합특별시", PAN_NM="고흥도양 통합공공임대"))
+        self.assertEqual(row["SUBSCRPT_AREA_CODE_NM"], "광주·전남")
+        self.assertEqual(cr.format_line(row).splitlines()[1], "   광주·전남 · LH 행복주택")
+        self.assertTrue(cr.in_area(row, ["전남"]))
+        self.assertTrue(cr.in_area(row, ["광주"]))
+        self.assertFalse(cr.in_area(row, ["서울", "경기"]))
 
     def test_without_closing_date_or_kind(self):
         raw = {k: v for k, v in self.RAW.items() if k not in ("CLSG_DT", "AIS_TP_CD_NM")}
