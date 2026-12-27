@@ -1468,6 +1468,32 @@ class LookupEachTest(unittest.TestCase):
             cr.attach_model_details("key", rows)
         self.assertEqual(rows[0]["_prices"], [(59, 98000, None), (84, 182700, 34)])
 
+    def test_top_prices_keep_one_entry_when_different_floor_areas_round_to_the_same_pyeong(self):
+        models = [{"HOUSE_TY": "042.7600C", "LTTOT_TOP_AMOUNT": "66100", "SUPLY_AR": "69.8670"},
+                  {"HOUSE_TY": "043.2110D", "LTTOT_TOP_AMOUNT": "68700", "SUPLY_AR": "70.6039"},
+                  {"HOUSE_TY": "059.9800A", "LTTOT_TOP_AMOUNT": "98000", "SUPLY_AR": "82.1000"}]
+        prices = cr.top_prices(models)
+        self.assertEqual(prices, [(43, 68700, 21), (59, 98000, 25)])
+        self.assertEqual(cr.format_prices(prices), "21평 6.9억 · 25평 9.8억")
+        # 더 비싼 쪽이 먼저 와도 결과가 같습니다.
+        self.assertEqual(cr.top_prices(models[1::-1] + models[2:]), prices)
+
+    def test_top_prices_do_not_merge_floor_areas_whose_pyeong_is_unknown_or_differs(self):
+        self.assertEqual(cr.top_prices([{"HOUSE_TY": "072.2757", "LTTOT_TOP_AMOUNT": "71,185"},
+                                        {"HOUSE_TY": "081.0413", "LTTOT_TOP_AMOUNT": "71,185"}]),
+                         [(72, 71185, None), (81, 71185, None)])
+        self.assertEqual(cr.top_prices([{"HOUSE_TY": "042.7600C", "LTTOT_TOP_AMOUNT": "66100", "SUPLY_AR": "69.8670"},
+                                        {"HOUSE_TY": "043.2110D", "LTTOT_TOP_AMOUNT": "68700"},
+                                        {"HOUSE_TY": "049.9000", "LTTOT_TOP_AMOUNT": "70000", "SUPLY_AR": "73.0000"}]),
+                         [(42, 66100, 21), (43, 68700, None), (49, 70000, 22)])
+
+    def test_top_prices_count_merged_pyeong_once_when_only_both_ends_are_shown(self):
+        # 전용면적은 6개지만 49·50㎡가 모두 21평이라, 표시되는 평형은 5개입니다.
+        models = [{"HOUSE_TY": "0{}.0000".format(size), "LTTOT_TOP_AMOUNT": str(amount), "SUPLY_AR": str(area)}
+                  for size, amount, area in ((39, 40000, 56.2), (49, 50000, 69.0), (50, 52000, 70.0),
+                                             (59, 60000, 82.6), (74, 75000, 102.5), (84, 85000, 115.7))]
+        self.assertEqual(cr.format_prices(cr.top_prices(models)), "17평 4억 ~ 35평 8.5억 (평형 5개)")
+
 
 class TelegramErrorTest(unittest.TestCase):
     @staticmethod
