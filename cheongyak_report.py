@@ -394,6 +394,7 @@ def top_prices(models):
 
     84A·84B처럼 면적이 같은 주택형은 가장 비싼 주택형 하나로 합치고, 평도 그 주택형의 공급면적으로 셉니다.
     공급면적이 없으면 평은 None입니다. 분양가가 없는 응답(민간임대)은 빈 목록입니다.
+    42㎡·43㎡처럼 전용면적이 달라도 평이 같으면 리포트에 같은 평이 두 번 나오므로, 그중 가장 비싼 하나만 남깁니다.
     """
     best = {}
     for model in models:
@@ -402,7 +403,12 @@ def top_prices(models):
         if size and amount:
             key = int(size.group())
             best[key] = max(best.get(key, (0, 0.0)), (amount, to_float(model.get("SUPLY_AR"))))
-    return [(size, amount, to_pyeong(area)) for size, (amount, area) in sorted(best.items())]
+    shown = {}
+    for size, (amount, area) in best.items():
+        pyeong = to_pyeong(area)
+        label = ("평", pyeong) if pyeong else ("㎡", size)
+        shown[label] = max(shown.get(label, (0, 0, None)), (amount, size, pyeong))
+    return sorted((size, amount, pyeong) for amount, size, pyeong in shown.values())
 
 
 def attach_model_details(service_key, rows, kinds=DEFAULT_SPECIAL_KINDS):
