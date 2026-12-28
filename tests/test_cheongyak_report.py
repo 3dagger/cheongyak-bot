@@ -744,6 +744,11 @@ class FormatTest(unittest.TestCase):
         self.assertEqual(cr.clean_title("행복주택 예비 입주자 모집 공고"), "행복주택 예비 입주자")
         self.assertEqual(cr.clean_title("행복주택 추가 예비입주자 모집 재공고"), "행복주택 추가 예비입주자")
         self.assertEqual(cr.clean_title("예비입주자 모집공고"), "예비입주자")
+        # "(예비)입주자"도 통째로 남깁니다. "입주자"만 지우면 제목이 "… (예비)"로 끝납니다.
+        self.assertEqual(cr.clean_title("[제주지역본부-제주시] 든든전세주택 (예비)입주자 모집 공고(분양전환형)"),
+                         "든든전세주택 (예비)입주자")
+        self.assertEqual(cr.clean_title("든든전세주택 (예비)입주자 모집(분양전환형)"), "든든전세주택 (예비)입주자(분양전환형)")
+        self.assertEqual(cr.clean_title("든든전세주택 (예비)입주자 추가모집"), "든든전세주택 (예비)입주자")
         self.assertEqual(cr.clean_title("해링턴 플레이스 문래"), "해링턴 플레이스 문래")
         # 블록 번호 괄호는 번호만 남기고(같은 이름의 다른 블록과 구분), 끝의 "공공분양주택"은 지웁니다.
         self.assertEqual(cr.clean_title("부천대장 하우스토리 디센트(부천대장지구 A2BL) 공공분양주택"),
