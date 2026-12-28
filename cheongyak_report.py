@@ -876,6 +876,12 @@ def last_date(row):
     return max((e or b for _, b, e in phases(row)), default="")
 
 
+def closed(row, today_s):
+    """접수가 모두 끝난 공고인지 봅니다. 접수 일정을 모르는 공고(SH)는 끝나지 않은 것으로 봅니다."""
+    last = last_date(row)
+    return bool(last) and last < today_s
+
+
 def has_family_quota(row):
     """세대수가 None이면 물량은 모르지만 해당 특공이 있다는 뜻입니다(LH)."""
     return any(count is None or count > 0 for count in row.get("_special", {}).values())
@@ -1084,7 +1090,9 @@ def build_report(items, today, warnings=(), seen=None, kinds=DEFAULT_SPECIAL_KIN
         spans = special or [(begin, end) for _, begin, end in phases(row)]
         return any(starts_soon(begin, end) for begin, end in spans)
 
-    new_notices = [r for r in items if is_new(r, today, seen)]
+    # 접수가 끝난 공고는 처음 보더라도 새 공고로 올리지 않습니다. LH는 당첨자 발표일 수정 같은 정정공고를
+    # 마감 뒤에도 새 공고번호로 올려, 그대로 두면 지원할 수 없는 공고가 새 공고로 나옵니다.
+    new_notices = [r for r in items if is_new(r, today, seen) and not closed(r, today_s)]
     family = [r for r in items if has_family_quota(r) and special_starts_soon(r)]
 
     header = "🏠 <b>청약 데일리 리포트</b> · {}".format(short_date(today_s))

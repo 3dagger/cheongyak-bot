@@ -644,6 +644,18 @@ class SeenTest(unittest.TestCase):
 
 
 class PhasesTest(unittest.TestCase):
+    def test_closed_means_every_phase_ended_before_today(self):
+        def row(*spans):
+            return {"_phases": [("접수", begin, end) for begin, end in spans]}
+        today = TODAY.isoformat()
+        self.assertTrue(cr.closed(row(("2026-11-10", "2026-11-12")), today))
+        self.assertTrue(cr.closed(row(("", "2026-09-30")), today))
+        self.assertTrue(cr.closed(row(("2026-11-12", "")), today))
+        self.assertFalse(cr.closed(row(("2026-11-10", "2026-11-13")), today))
+        self.assertFalse(cr.closed(row(("2026-11-10", "2026-11-12"), ("2026-11-16", "2026-11-16")), today))
+        # 접수 일정을 모르는 공고(SH)는 끝났다고 보지 않습니다.
+        self.assertFalse(cr.closed(row(), today))
+
     def test_explicit_phases_win(self):
         steps = [("마감", "", "2026-11-20")]
         self.assertIs(cr.phases({"_phases": steps}), steps)
@@ -1212,6 +1224,21 @@ class BuildReportTest(unittest.TestCase):
         hidden = dict(rows[1], _special={})
         report, _ = cr.build_report([rows[0], hidden], TODAY, seen={r["_id"]: "2026-11-01" for r in rows})
         self.assertNotIn("발표일 같음", report)
+
+    def test_a_notice_whose_application_is_over_is_not_listed_as_new(self):
+        # LH는 당첨자 발표일 수정 같은 정정공고를 마감 뒤에도 새 공고번호로 올립니다.
+        over = self.row("[정정공고]지난 임대", "경기", [("마감", "", "2026-09-30")], RCRIT_PBLANC_DE="2026-11-12")
+        last_day = self.row("오늘 마감", "경기", [("마감", "", "2026-11-13")], RCRIT_PBLANC_DE="2026-11-12")
+        unknown = self.row("일정 모름", "서울", [], RCRIT_PBLANC_DE="2026-11-12")
+        for seen in ({}, None):
+            with self.subTest(seen=seen):
+                report, counts = cr.build_report([over, last_day, unknown], TODAY, seen=seen)
+                self.assertEqual(counts, [("새 공고", 2), ("오늘 접수", 1)])
+                self.assertNotIn("지난 임대", report)
+                self.assertIn("<b>오늘 마감</b>", self.sections(report)[0])
+                self.assertIn("<b>일정 모름</b>", self.sections(report)[0])
+                # 끝난 공고뿐이면 소식이 없는 날입니다.
+                self.assertEqual(cr.build_report([over], TODAY, seen=seen)[1], [])
 
     def test_first_run_title(self):
         new = self.row("new", "서울", [], RCRIT_PBLANC_DE="2026-11-12")
