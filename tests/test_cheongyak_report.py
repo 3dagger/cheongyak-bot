@@ -343,6 +343,43 @@ class LhToRowTest(unittest.TestCase):
         self.assertEqual(row["HOUSE_DTL_SECD_NM"], "LH")
 
 
+class FetchLhTest(unittest.TestCase):
+    @staticmethod
+    def raw(pan_id, name, kind):
+        return {"PAN_ID": pan_id, "PAN_NM": name, "AIS_TP_CD_NM": kind, "CNP_CD_NM": "경기도",
+                "PAN_NT_ST_DT": "2026.11.10", "PAN_DT": "20261110"}
+
+    def fetch(self, by_category):
+        def fake(url, params):
+            return [{"dsSch": [{}]}, {"dsList": by_category.get(params["UPP_AIS_TP_CD"], [])}]
+
+        with mock.patch.object(cr, "http_get_json", side_effect=fake):
+            return [r["HOUSE_NM"] for r in cr.fetch_lh("KEY", TODAY)]
+
+    def test_officetels_named_only_in_the_title_are_dropped(self):
+        names = self.fetch({"05": [
+            self.raw("1", "화성동탄2 C-27블록 오피스텔 분양광고", "분양주택"),
+            self.raw("2", "[정정공고]아산배방LH4단지 오피스텔(공공분양) 잔여세대 선착순 동호지정 공고", "분양주택"),
+            self.raw("3", "수원당수 B-3블록 공공분양주택 입주자모집공고", "분양주택"),
+        ]})
+
+        self.assertEqual(names, ["수원당수 B-3블록 공공분양주택 입주자모집공고"])
+
+    def test_non_housing_types_are_still_dropped(self):
+        names = self.fetch({"06": [
+            self.raw("1", "화성동탄 가정어린이집 임대운영자 모집", "가정어린이집"),
+            self.raw("2", "화성동탄 행복주택 입주자 모집", "행복주택"),
+        ]})
+
+        self.assertEqual(names, ["화성동탄 행복주택 입주자 모집"])
+
+    def test_officetels_come_back_when_the_exclude_list_is_emptied(self):
+        with mock.patch.object(cr, "EXCLUDE_HOUSE_TYPES", ()):
+            names = self.fetch({"05": [self.raw("1", "화성동탄2 C-27블록 오피스텔 분양광고", "분양주택")]})
+
+        self.assertEqual(names, ["화성동탄2 C-27블록 오피스텔 분양광고"])
+
+
 class DropReplacedLhTest(unittest.TestCase):
     def lh(self, pan_id, name, posted, first="20261207", region="경기도", kind="행복주택"):
         return cr.lh_to_row({"PAN_ID": pan_id, "PAN_NM": name, "PAN_NT_ST_DT": posted, "PAN_DT": first,

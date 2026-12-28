@@ -43,6 +43,7 @@ ENDPOINTS = [
 ]
 # 리포트에서 빼는 주택 유형입니다. "오피스텔 등" 조회에는 도시형생활주택·생활숙박시설·민간임대도 함께 오므로,
 # 조회는 그대로 하고 여기 적힌 유형만 뺍니다. 다시 받으려면 비워 두면 됩니다.
+# LH 공고는 유형에 오피스텔이 따로 없어, 공고명에 이 말이 들어 있으면 뺍니다(lh_excluded).
 EXCLUDE_HOUSE_TYPES = ("오피스텔",)
 # 아직 접수 중인 공고를 주택형별로 다시 조회할 엔드포인트와, 공고 단위로 합산할 특별공급 세대수 필드입니다.
 # 분양가(LTTOT_TOP_AMOUNT)가 있으면 평형별 최고가도 붙습니다. 무순위·임의공급은 특공이 없어 분양가만 씁니다.
@@ -689,10 +690,21 @@ def drop_replaced_lh(items):
     return [r for r in items if r["_id"] not in replaced]
 
 
+def lh_excluded(raw):
+    """LH 목록에서 뺄 공고인지 봅니다. 주거 외 유형(LH_EXCLUDE_TYPES)과, 공고명에 EXCLUDE_HOUSE_TYPES의 말이 들어 있는 공고입니다.
+
+    LH 오피스텔은 유형이 "분양주택"으로 오고, "화성동탄2 C-27블록 오피스텔 분양광고"처럼 공고명에만 드러납니다.
+    """
+    title = field(raw, "PAN_NM")
+    return (field(raw, "AIS_TP_CD_NM") in LH_EXCLUDE_TYPES
+            or any(word in title for word in EXCLUDE_HOUSE_TYPES))
+
+
 def fetch_lh(service_key, today):
     """LH청약플러스 분양·임대·주거복지 공고를 게시일 기준 최근 LH_DAYS일치 수집합니다.
 
-    정정공고가 대체한 공고는 뺍니다(drop_replaced_lh). 접수 일정 조회도 남은 공고만 합니다.
+    주거 외 유형과 오피스텔 공고(lh_excluded), 정정공고가 대체한 공고(drop_replaced_lh)는 뺍니다.
+    접수 일정 조회도 남은 공고만 합니다.
 
     문서상 조건은 PAN_NT_ST_DT·CLSG_DT지만 실제로는 무시되고 PAN_ST_DT·PAN_ED_DT(YYYYMMDD)가 적용됩니다.
     전 유형 합계가 0건이면 응답 형식이 바뀐 것으로 보고 예외를 던집니다.
@@ -708,8 +720,7 @@ def fetch_lh(service_key, today):
                 "PAN_ST_DT": (today - timedelta(days=LH_DAYS)).strftime("%Y%m%d"),
                 "PAN_ED_DT": today.strftime("%Y%m%d"),
             }))
-            items.extend(lh_to_row(r) for r in rows
-                         if field(r, "AIS_TP_CD_NM") not in LH_EXCLUDE_TYPES)
+            items.extend(lh_to_row(r) for r in rows if not lh_excluded(r))
             if len(rows) < 100:
                 break
     if not items:
