@@ -587,6 +587,28 @@ class AttachLhSchedulesTest(unittest.TestCase):
         self.assertNotIn("_lh_match", self.attach(two_days, [{"SUM_TOT_HSH_CNT": "354"}]))
         self.assertNotIn("_lh_match", self.attach(self.SCHEDULE, [{}]))
 
+    def test_complex_address_gives_the_city_of_a_notice_in_a_province(self):
+        def label(complexes, area="경기"):
+            return cr.area_label(dict(self.attach(self.SCHEDULE, complexes), SUBSCRPT_AREA_CODE_NM=area))
+        gunpo = {"LGDN_ADR": "경기도 군포시 번영로 353(산본동,가야(주공)아파트)"}
+        self.assertEqual(label([gunpo]), "경기 군포시")
+        # 분양주택은 주소가 다른 항목(LCT_ARA_ADR)으로 옵니다.
+        self.assertEqual(label([{"LCT_ARA_ADR": "경기도 수원시 권선구 당수동", "SUM_TOT_HSH_CNT": "394"}]), "경기 수원시")
+        self.assertEqual(label([{"LGDN_ADR": "강원특별자치도 인제군 북면 금강로25번길 37"}], "강원"), "강원 인제군")
+        # 단지가 여럿이어도 모두 같은 시·군이면 붙입니다.
+        self.assertEqual(label([gunpo, {"LGDN_ADR": "경기도 군포시 곡란로 26(산본동,매화아파트)"}]), "경기 군포시")
+        # 서울·광역시는 시도가 곧 시라서 전처럼 그대로 둡니다.
+        self.assertEqual(label([{"LGDN_ADR": "서울특별시 노원구 공릉로51길 20(공릉동)"}], "서울"), "서울")
+
+    def test_no_city_when_complexes_are_in_different_cities_or_have_no_address(self):
+        gumi = {"LGDN_ADR": "경상북도 구미시 박정희로 491(송정동)"}
+        gimcheon = {"LGDN_ADR": "경상북도 김천시 평화길 134(평화동,LH김천평화 행복주택)"}
+        for complexes in ([gumi, gimcheon], [gumi, {}], [{}], []):  # 매입임대는 단지 정보가 없습니다.
+            with self.subTest(complexes=complexes):
+                row = dict(self.attach(self.SCHEDULE, complexes), SUBSCRPT_AREA_CODE_NM="경북")
+                self.assertNotIn("HSSPLY_ADRES", row)
+                self.assertEqual(cr.area_label(row), "경북")
+
 
 class ParseShBoardTest(unittest.TestCase):
     @staticmethod
