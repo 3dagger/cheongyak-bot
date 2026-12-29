@@ -606,7 +606,7 @@ def lh_dataset(body, name):
 
 
 def attach_lh_schedules(service_key, rows, kinds=DEFAULT_SPECIAL_KINDS):
-    """LH 공고별 상세정보로 단계별 접수일, kinds에 든 특공 여부, 청약홈 주택관리번호를 붙입니다.
+    """LH 공고별 상세정보로 단계별 접수일, kinds에 든 특공 여부, 청약홈 주택관리번호, 단지 주소를 붙입니다.
 
     조회에 실패한 건수를 돌려줍니다. 실패한 공고는 목록에서 받은 마감일로 리포트합니다.
     """
@@ -623,10 +623,16 @@ def attach_lh_schedules(service_key, rows, kinds=DEFAULT_SPECIAL_KINDS):
         if family:
             row["_special"] = family
         # 주택관리번호가 없을 때 청약홈 공고와 대조할 값입니다. 발표일이나 단지가 여럿이면 대조하지 않습니다.
+        complexes = lh_dataset(body, "dsSbd")
         announced = {norm_date(field(s, "PZWR_ANC_DT")) for s in schedule} - {""}
-        households = {to_int(s.get("SUM_TOT_HSH_CNT")) for s in lh_dataset(body, "dsSbd")} - {0}
+        households = {to_int(s.get("SUM_TOT_HSH_CNT")) for s in complexes} - {0}
         if len(announced) == 1 and len(households) == 1:
             row["_lh_match"] = (announced.pop(), households.pop())
+        # 목록에는 주소가 없어, 단지 주소(임대는 LGDN_ADR, 분양은 LCT_ARA_ADR)로 시·군을 알아냅니다(area_label).
+        # 단지가 여러 시·군에 걸쳐 있거나 주소가 없는 단지가 있으면 붙이지 않아, 전처럼 도까지만 나옵니다.
+        addresses = [field(s, "LGDN_ADR", "LCT_ARA_ADR") for s in complexes]
+        if len({city_of(a) for a in addresses}) == 1 and city_of(addresses[0]):
+            row["HSSPLY_ADRES"] = addresses[0]
     return lookup_each(rows, lookup)
 
 
