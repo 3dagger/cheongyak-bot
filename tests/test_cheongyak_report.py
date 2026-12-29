@@ -148,15 +148,47 @@ class RegionTest(unittest.TestCase):
         self.assertEqual(cr.city_of("경기도 수원시영통구 이의동"), "")
         self.assertEqual(cr.city_of(""), "")
 
-    def test_area_label_adds_the_city_only_for_provinces(self):
+    def test_district_of_address(self):
+        self.assertEqual(cr.district_of("서울특별시 영등포구 문래동3가 27-1번지 일원", "서울"), "영등포구")
+        self.assertEqual(cr.district_of("서울특별시 중구 순화동", "서울"), "중구")
+        self.assertEqual(cr.district_of("부산광역시 부산진구 범천동", "부산"), "부산진구")
+        self.assertEqual(cr.district_of("대구광역시 군위군 군위읍", "대구"), "군위군")
+        self.assertEqual(cr.district_of("서울특별시 구로구 고척동", "서울"), "구로구")
+        # 통합특별시의 구는 광주의 구입니다.
+        self.assertEqual(cr.district_of("전남광주통합특별시 광산구 하산동 269번지 일원", "광주"), "광산구")
+        # 주소가 단지 이름으로 시작해도 찾습니다.
+        self.assertEqual(cr.district_of("인천 검단신도시 AB13블록 호반써밋 아라 (인천광역시 검단구 이음4로 101)", "인천"),
+                         "검단구")
+        self.assertEqual(cr.district_of("대구광역시 달서구 감삼동 599-51 (도로명주소 : 대구광역시 달서구 달구벌대로 1514)",
+                                        "대구"), "달서구")
+
+    def test_district_of_address_without_a_district_of_that_city(self):
+        self.assertEqual(cr.district_of("세종특별자치시 합강동 40번지 일원", "세종"), "")
+        self.assertEqual(cr.district_of("경기도 수원시 영통구 이의동", "경기"), "")
+        self.assertEqual(cr.district_of("부산광역시 해운대구 우동", "서울"), "")  # 다른 시의 구는 붙이지 않습니다.
+        self.assertEqual(cr.district_of("서울특별시 영등포구문래동", "서울"), "")
+        self.assertEqual(cr.district_of("서울특별시", "서울"), "")
+        self.assertEqual(cr.district_of("", "서울"), "")
+
+    def test_area_label_adds_the_city_of_a_province_or_the_district_of_a_metro_city(self):
         self.assertEqual(cr.area_label({"SUBSCRPT_AREA_CODE_NM": "경기",
                                         "HSSPLY_ADRES": "경기도 의정부시 의정부동"}), "경기 의정부시")
         self.assertEqual(cr.area_label({"SUBSCRPT_AREA_CODE_NM": "경기"}), "경기")
         self.assertEqual(cr.area_label({"SUBSCRPT_AREA_CODE_NM": "서울",
-                                        "HSSPLY_ADRES": "서울특별시 영등포구 문래동"}), "서울")
+                                        "HSSPLY_ADRES": "서울특별시 영등포구 문래동"}), "서울 영등포구")
         # 광역시 주소에 "송도 국제도시"처럼 도로 끝나는 말이 있어도 시로 읽지 않습니다.
         self.assertEqual(cr.area_label({"SUBSCRPT_AREA_CODE_NM": "인천",
-                                        "HSSPLY_ADRES": "인천광역시 연수구 송도 국제도시 A1블록"}), "인천")
+                                        "HSSPLY_ADRES": "인천광역시 연수구 송도 국제도시 A1블록"}), "인천 연수구")
+        self.assertEqual(cr.area_label({"SUBSCRPT_AREA_CODE_NM": "부산",
+                                        "HSSPLY_ADRES": "부산광역시 기장군 일광읍"}), "부산 기장군")
+        self.assertEqual(cr.area_label({"SUBSCRPT_AREA_CODE_NM": "광주",
+                                        "HSSPLY_ADRES": "전남광주통합특별시 북구 용두동 296-1 번지 일원"}), "광주 북구")
+        self.assertEqual(cr.area_label({"SUBSCRPT_AREA_CODE_NM": "서울"}), "서울")
+        # 세종은 구가 없고, 통합특별시로 온 LH 공고(광주·전남)는 어느 쪽인지 정하지 않습니다.
+        self.assertEqual(cr.area_label({"SUBSCRPT_AREA_CODE_NM": "세종",
+                                        "HSSPLY_ADRES": "세종특별자치시 합강동 40번지 일원"}), "세종")
+        self.assertEqual(cr.area_label({"SUBSCRPT_AREA_CODE_NM": "광주·전남",
+                                        "HSSPLY_ADRES": "전남광주통합특별시 광산구 첨단중앙로"}), "광주·전남")
         self.assertEqual(cr.area_label({}), "지역미상")
 
     def test_regions_in_title(self):
@@ -564,8 +596,8 @@ class AttachLhSchedulesTest(unittest.TestCase):
     SCHEDULE = [{"HS_SBSC_ACP_TRG_CD_NM": "신혼부부특별", "ACP_DTTM": "2026.12.15 10:00 ~ 2026.12.16 17:00",
                  "PZWR_ANC_DT": "20270106"}]
 
-    def attach(self, schedule, complexes, notice=""):
-        row = {"_type": "LH", "_lh_keys": {}}
+    def attach(self, schedule, complexes, notice="", area="경기"):
+        row = {"_type": "LH", "_lh_keys": {}, "SUBSCRPT_AREA_CODE_NM": area}
         body = [{"dsSplScdl": schedule}, {"dsSbd": complexes}, {"dsEtcInfo": [{"PAN_DTL_CTS": notice}]}]
         with mock.patch.object(cr, "http_get_json", return_value=body):
             self.assertEqual(cr.attach_lh_schedules("KEY", [row]), 0)
@@ -587,9 +619,9 @@ class AttachLhSchedulesTest(unittest.TestCase):
         self.assertNotIn("_lh_match", self.attach(two_days, [{"SUM_TOT_HSH_CNT": "354"}]))
         self.assertNotIn("_lh_match", self.attach(self.SCHEDULE, [{}]))
 
-    def test_complex_address_gives_the_city_of_a_notice_in_a_province(self):
+    def test_complex_address_gives_the_city_or_district_of_a_notice(self):
         def label(complexes, area="경기"):
-            return cr.area_label(dict(self.attach(self.SCHEDULE, complexes), SUBSCRPT_AREA_CODE_NM=area))
+            return cr.area_label(self.attach(self.SCHEDULE, complexes, area=area))
         gunpo = {"LGDN_ADR": "경기도 군포시 번영로 353(산본동,가야(주공)아파트)"}
         self.assertEqual(label([gunpo]), "경기 군포시")
         # 분양주택은 주소가 다른 항목(LCT_ARA_ADR)으로 옵니다.
@@ -597,17 +629,32 @@ class AttachLhSchedulesTest(unittest.TestCase):
         self.assertEqual(label([{"LGDN_ADR": "강원특별자치도 인제군 북면 금강로25번길 37"}], "강원"), "강원 인제군")
         # 단지가 여럿이어도 모두 같은 시·군이면 붙입니다.
         self.assertEqual(label([gunpo, {"LGDN_ADR": "경기도 군포시 곡란로 26(산본동,매화아파트)"}]), "경기 군포시")
-        # 서울·광역시는 시도가 곧 시라서 전처럼 그대로 둡니다.
-        self.assertEqual(label([{"LGDN_ADR": "서울특별시 노원구 공릉로51길 20(공릉동)"}], "서울"), "서울")
+        # 서울·광역시는 구·군을 붙입니다.
+        nowon = {"LGDN_ADR": "서울특별시 노원구 공릉로51길 20(공릉동)"}
+        self.assertEqual(label([nowon], "서울"), "서울 노원구")
+        self.assertEqual(label([nowon, {"LGDN_ADR": "서울특별시 노원구 동일로 1229(공릉동)"}], "서울"), "서울 노원구")
+        self.assertEqual(label([{"LCT_ARA_ADR": "인천광역시 계양구 동양동"}], "인천"), "인천 계양구")
 
     def test_no_city_when_complexes_are_in_different_cities_or_have_no_address(self):
         gumi = {"LGDN_ADR": "경상북도 구미시 박정희로 491(송정동)"}
         gimcheon = {"LGDN_ADR": "경상북도 김천시 평화길 134(평화동,LH김천평화 행복주택)"}
         for complexes in ([gumi, gimcheon], [gumi, {}], [{}], []):  # 매입임대는 단지 정보가 없습니다.
             with self.subTest(complexes=complexes):
-                row = dict(self.attach(self.SCHEDULE, complexes), SUBSCRPT_AREA_CODE_NM="경북")
+                row = self.attach(self.SCHEDULE, complexes, area="경북")
                 self.assertNotIn("HSSPLY_ADRES", row)
                 self.assertEqual(cr.area_label(row), "경북")
+
+    def test_no_district_when_complexes_are_in_different_districts_or_the_region_is_merged(self):
+        nowon = {"LGDN_ADR": "서울특별시 노원구 공릉로51길 20(공릉동)"}
+        gangnam = {"LGDN_ADR": "서울특별시 강남구 자곡로 100(자곡동)"}
+        gwangsan = {"LGDN_ADR": "전남광주통합특별시 광산구 무진대로 246-7(우산동)"}
+        cases = (("서울", [nowon, gangnam]), ("서울", [nowon, {}]), ("서울", []),
+                 ("광주·전남", [gwangsan]), ("세종", [{"LGDN_ADR": "세종특별자치시 산울동"}]))
+        for area, complexes in cases:
+            with self.subTest(area=area, complexes=complexes):
+                row = self.attach(self.SCHEDULE, complexes, area=area)
+                self.assertNotIn("HSSPLY_ADRES", row)
+                self.assertEqual(cr.area_label(row), area)
 
 
 class ParseShBoardTest(unittest.TestCase):
