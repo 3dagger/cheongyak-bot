@@ -156,10 +156,14 @@ REGION_NAMES = (
     ("충남", ("충남", "충청남도")), ("전북", ("전북", "전라북도")), ("전남", ("전남", "전라남도")),
     ("경북", ("경북", "경상북도")), ("경남", ("경남", "경상남도")), ("제주", ("제주",)),
 )
-# 도 지역은 범위가 넓어서 공고 주소의 시·군까지 표시합니다. 서울·광역시는 시도가 곧 시라서 그대로 둡니다.
+# 도 지역은 범위가 넓어서 공고 주소의 시·군까지 표시합니다.
 PROVINCES = ("경기", "강원", "충북", "충남", "전북", "전남", "경북", "경남", "제주")
+# 서울·광역시는 구·군까지 표시합니다. 세종은 구가 없어 그대로 둡니다.
+METROS = ("서울", "부산", "대구", "인천", "광주", "대전", "울산")
 # 주소에서 도 이름 바로 다음에 오는 시·군입니다. "화성특례시"는 "화성시"로 줄입니다.
 ADDRESS_CITY_RE = re.compile(r"[가-힣]+(?:도|통합특별시)\s+([가-힣]+?)(?:특례)?(시|군)(?=[\s,)]|$)")
+# 주소에서 특별시·광역시 이름 바로 다음에 오는 구·군입니다. 앞 묶음은 시 이름(서울, 전남광주통합)입니다.
+ADDRESS_DISTRICT_RE = re.compile(r"([가-힣]+)(?:특별시|광역시)\s+([가-힣]+?[구군])(?=[\s,)]|$)")
 
 
 def load_config():
@@ -471,11 +475,26 @@ def city_of(address):
     return match.group(1) + match.group(2) if match else ""
 
 
+def district_of(address, area):
+    """주소에서 특별시·광역시(area) 다음에 오는 구·군(영등포구, 기장군)을 돌려줍니다. 찾지 못하면 빈 문자열입니다.
+
+    주소가 단지 이름으로 시작하기도 해서 주소 어디에 있든 찾고, 다른 시의 구를 붙이지 않도록 시 이름을 area와 맞춰 봅니다.
+    """
+    return next((m.group(2) for m in ADDRESS_DISTRICT_RE.finditer(address) if area in m.group(1)), "")
+
+
+def sub_area(area, address):
+    """지역(area) 안에서 주소로 더 좁힌 곳입니다. 도는 시·군, 서울·광역시는 구·군이고, 찾지 못하면 빈 문자열입니다."""
+    if area in PROVINCES:
+        return city_of(address)
+    return district_of(address, area) if area in METROS else ""
+
+
 def area_label(row):
-    """리포트에 표시할 지역입니다. 도 지역이고 주소에서 시·군을 찾으면 "경기 의정부시"처럼 붙입니다."""
+    """리포트에 표시할 지역입니다. 주소에서 시·군·구를 찾으면 "경기 의정부시", "서울 영등포구"처럼 붙입니다."""
     area = field(row, "SUBSCRPT_AREA_CODE_NM") or "지역미상"
-    city = city_of(field(row, "HSSPLY_ADRES")) if area in PROVINCES else ""
-    return "{} {}".format(area, city) if city else area
+    part = sub_area(area, field(row, "HSSPLY_ADRES"))
+    return "{} {}".format(area, part) if part else area
 
 
 def regions_in(text):
@@ -628,10 +647,12 @@ def attach_lh_schedules(service_key, rows, kinds=DEFAULT_SPECIAL_KINDS):
         households = {to_int(s.get("SUM_TOT_HSH_CNT")) for s in complexes} - {0}
         if len(announced) == 1 and len(households) == 1:
             row["_lh_match"] = (announced.pop(), households.pop())
-        # 목록에는 주소가 없어, 단지 주소(임대는 LGDN_ADR, 분양은 LCT_ARA_ADR)로 시·군을 알아냅니다(area_label).
-        # 단지가 여러 시·군에 걸쳐 있거나 주소가 없는 단지가 있으면 붙이지 않아, 전처럼 도까지만 나옵니다.
+        # 목록에는 주소가 없어, 단지 주소(임대는 LGDN_ADR, 분양은 LCT_ARA_ADR)로 시·군·구를 알아냅니다(area_label).
+        # 단지가 여러 시·군·구에 걸쳐 있거나 주소가 없는 단지가 있으면 붙이지 않아, 전처럼 시·도까지만 나옵니다.
+        area = field(row, "SUBSCRPT_AREA_CODE_NM")
         addresses = [field(s, "LGDN_ADR", "LCT_ARA_ADR") for s in complexes]
-        if len({city_of(a) for a in addresses}) == 1 and city_of(addresses[0]):
+        parts = {sub_area(area, a) for a in addresses}
+        if len(parts) == 1 and "" not in parts:
             row["HSSPLY_ADRES"] = addresses[0]
     return lookup_each(rows, lookup)
 
