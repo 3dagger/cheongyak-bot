@@ -663,13 +663,28 @@ def link_lh_to_applyhome(items):
     LH가 청약홈에도 올린 공고는 지역·당첨자 발표일·총 세대수가 같습니다. 사업주체가 LH인 청약홈 공고 중
     셋이 모두 같은 것이 하나뿐일 때만 같은 공고로 봅니다. 하나라도 다르거나 후보가 여럿이면 붙이지 않아,
     두 공고가 따로 나옵니다.
+
+    LH가 한 공고로 낸 단지를 청약홈은 공공분양과 지분적립형처럼 나눠 올리기도 합니다. 그때 LH의 총 세대수는
+    나뉜 공고를 더한 값이라, 공급 주소와 공고일이 같은 공고끼리 더한 세대수와도 맞춰 봅니다. LH 일정은
+    발표일이 같은 공고의 것이므로 그 공고에만 붙이고, 나머지는 청약홈 일정을 그대로 씁니다.
     """
-    candidates = {}
+    candidates, split = {}, {}
+
+    def add_candidate(row, households):
+        key = (field(row, "SUBSCRPT_AREA_CODE_NM"), field(row, "PRZWNER_PRESNATN_DE"), households)
+        candidates.setdefault(key, []).append(row)
+
     for row in items:
         if row["_type"] not in ("LH", "SH") and LH_OWNER in field(row, "BSNS_MBY_NM"):
-            key = (field(row, "SUBSCRPT_AREA_CODE_NM"), field(row, "PRZWNER_PRESNATN_DE"),
-                   to_int(row.get("TOT_SUPLY_HSHLDCO")))
-            candidates.setdefault(key, []).append(row)
+            add_candidate(row, to_int(row.get("TOT_SUPLY_HSHLDCO")))
+            if field(row, "HSSPLY_ADRES"):
+                site = (field(row, "HSSPLY_ADRES"), field(row, "RCRIT_PBLANC_DE"))
+                split.setdefault(site, []).append(row)
+    for rows in split.values():
+        if len(rows) > 1:
+            total = sum(to_int(row.get("TOT_SUPLY_HSHLDCO")) for row in rows)
+            for row in rows:
+                add_candidate(row, total)
     for row in items:
         if row["_type"] != "LH" or field(row, "HOUSE_MANAGE_NO") or "_lh_match" not in row:
             continue
