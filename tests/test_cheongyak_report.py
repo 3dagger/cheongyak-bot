@@ -583,6 +583,45 @@ class MergeLhTest(unittest.TestCase):
         self.assertNotIn("_phases", first)
         self.assertNotIn("_phases", second)
 
+    # 고양창릉 S-2: LH는 1,057세대 한 공고, 청약홈은 공공분양 773세대와 지분적립형 284세대 두 공고입니다.
+    SITE = {"HSSPLY_ADRES": "경기도 고양시 덕양구 도내동 일원 고양창릉 공공주택지구내 S-2블록",
+            "RCRIT_PBLANC_DE": "2026-12-30"}
+
+    def split_notices(self, **changes):
+        sale = self.applyhome(no="2026000656", PRZWNER_PRESNATN_DE="2027-02-17", TOT_SUPLY_HSHLDCO=773, **self.SITE)
+        shared = self.applyhome(no="2026000655", PRZWNER_PRESNATN_DE="2027-02-18", TOT_SUPLY_HSHLDCO=284, **self.SITE)
+        shared.update(changes)
+        return sale, shared, self.lh_without_house_no(_lh_match=("2027-02-17", 1057))
+
+    def test_lh_notice_split_on_applyhome_goes_to_the_one_with_its_announcement_day(self):
+        sale, shared, lh = self.split_notices()
+
+        result = cr.merge_lh_into_applyhome([sale, shared, lh])
+
+        self.assertEqual([r["_id"] for r in result], ["APT:2026000656:1", "APT:2026000655:1"])
+        self.assertEqual(sale["_phases"], self.STEPS)
+        self.assertNotIn("_phases", shared)  # 발표일이 다른 공고는 청약홈 일정을 그대로 씁니다.
+
+    def test_split_notices_stay_separate_unless_they_add_up_to_the_lh_notice(self):
+        for label, changes in (
+                ("세대수 합이 다름", {"TOT_SUPLY_HSHLDCO": 285}),
+                ("공급 주소가 다름", {"HSSPLY_ADRES": "경기도 고양시 덕양구 도내동 일원 고양창릉 공공주택지구내 S-3블록"}),
+                ("공고일이 다름", {"RCRIT_PBLANC_DE": "2026-12-29"}),
+                ("사업주체가 LH가 아님", {"BSNS_MBY_NM": "한신공영(주)"}),
+                ("발표일까지 같아 어느 쪽인지 모름", {"PRZWNER_PRESNATN_DE": "2027-02-17"}),
+        ):
+            with self.subTest(label):
+                sale, shared, lh = self.split_notices(**changes)
+                self.assertEqual(len(cr.merge_lh_into_applyhome([sale, shared, lh])), 3)
+                self.assertNotIn("_phases", sale)
+                self.assertNotIn("_phases", shared)
+
+    def test_notices_without_an_address_are_not_added_up(self):
+        sale, shared, lh = self.split_notices(HSSPLY_ADRES="")
+        sale["HSSPLY_ADRES"] = ""
+
+        self.assertEqual(len(cr.merge_lh_into_applyhome([sale, shared, lh])), 3)
+
     def test_lh_without_match_values_is_left_alone(self):
         lh = self.lh_without_house_no()
         del lh["_lh_match"]
